@@ -262,10 +262,32 @@ void testSuiteInvariantsSampleRatesBlockSizesAndUi(const juce::File& tmpDir) {
     auto* ed = dynamic_cast<zeta_plugin::OpenZetaEditor*>(rawEd.get());
     EXPECT_TRUE(ed != nullptr, "createEditor returns OpenZetaEditor");
     if (ed != nullptr) {
-        const juce::String auditErr = ed->runGeometryAndTooltipAudit();
-        EXPECT_TRUE(auditErr.isEmpty(), "UI Geometry & Tooltip Audit: " + auditErr);
+        EXPECT_TRUE(ed->isResizable(), "S2: OpenZetaEditor supports host & corner resizing (0.5x..2.0x)");
 
-        // SUITE-039: Verify ZetaActionButton ignores right-click & Alt-click
+        for (float scale : {0.75f, 1.0f, 1.25f, 1.5f, 2.0f}) {
+            ed->setZoomScale(scale);
+            EXPECT_TRUE(ed->getWidth() == juce::roundToInt(1240.0f * scale),
+                        "OpenZetaEditor width scales accurately at " + juce::String(scale, 2) + "x");
+            const juce::String auditErr = ed->runGeometryAndTooltipAudit();
+            EXPECT_TRUE(auditErr.isEmpty(), "UI Geometry & Tooltip Audit @" + juce::String(scale, 2) + "x: " + auditErr);
+        }
+        ed->setKeyboardVisible(false);
+        EXPECT_TRUE(ed->runGeometryAndTooltipAudit().isEmpty(), "UI Audit clean with keyboard collapsed");
+        ed->setKeyboardVisible(true);
+        ed->setZoomScale(1.0f);
+
+        // MidiCcMapping direct value entry: dB & centered bipolar parsing ("0" -> 0.0 dB, "-6 dB" -> -6.0 dB)
+        EXPECT_TRUE(proc.midiCc().applyTextValue("eq_b1", "-6 dB"), "applyTextValue accepts '-6 dB' on eq_b1");
+        EXPECT_TRUE(proc.apvts().getParameter("eq_b1")->getCurrentValueAsText() == "-6.0 dB",
+                    "Typing '-6 dB' sets -6.0 dB on eq_b1");
+        EXPECT_TRUE(proc.midiCc().applyTextValue("eq_b1", "0"), "applyTextValue accepts '0' on eq_b1");
+        EXPECT_TRUE(proc.apvts().getParameter("eq_b1")->getCurrentValueAsText() == "0.0 dB",
+                    "Typing '0' sets 0.0 dB (not -12.0 dB) on eq_b1");
+        EXPECT_TRUE(proc.midiCc().applyTextValue("comp_gain", "0"), "applyTextValue accepts '0' on comp_gain");
+        EXPECT_TRUE(proc.apvts().getParameter("comp_gain")->getCurrentValueAsText() == "0.0 dB",
+                    "Typing '0' sets 0.0 dB on comp_gain");
+
+        // SUITE-039: Verify ZetaActionButton ignores right-click & Alt-click (even with 2 px drag)
         int clickCount = 0;
         zeta_ui::ZetaActionButton testBtn("TEST", "Test tooltip");
         testBtn.setBounds(0, 0, 80, 28);
@@ -275,17 +297,26 @@ void testSuiteInvariantsSampleRatesBlockSizesAndUi(const juce::File& tmpDir) {
         const juce::MouseEvent rightDown(src, {10.0f, 10.0f}, juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier),
                                          1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &testBtn, &testBtn, juce::Time::getCurrentTime(),
                                          {10.0f, 10.0f}, juce::Time::getCurrentTime(), 1, false);
+        const juce::MouseEvent rightDrag(src, {12.0f, 11.0f}, juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier),
+                                         1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &testBtn, &testBtn, juce::Time::getCurrentTime(),
+                                         {10.0f, 10.0f}, juce::Time::getCurrentTime(), 1, false);
         testBtn.mouseDown(rightDown);
-        testBtn.mouseUp(rightDown);
-        EXPECT_TRUE(clickCount == 0, "SUITE-039: Right-click does not trigger ZetaActionButton");
+        testBtn.mouseDrag(rightDrag);
+        testBtn.mouseUp(rightDrag);
+        EXPECT_TRUE(clickCount == 0, "SUITE-039: Right-click + drag does not trigger ZetaActionButton");
 
         const juce::MouseEvent altDown(src, {10.0f, 10.0f},
                                        juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier),
                                        1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &testBtn, &testBtn, juce::Time::getCurrentTime(),
                                        {10.0f, 10.0f}, juce::Time::getCurrentTime(), 1, false);
+        const juce::MouseEvent altDrag(src, {12.0f, 11.0f},
+                                       juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier),
+                                       1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &testBtn, &testBtn, juce::Time::getCurrentTime(),
+                                       {10.0f, 10.0f}, juce::Time::getCurrentTime(), 1, false);
         testBtn.mouseDown(altDown);
-        testBtn.mouseUp(altDown);
-        EXPECT_TRUE(clickCount == 0, "SUITE-039: Alt-click does not trigger ZetaActionButton");
+        testBtn.mouseDrag(altDrag);
+        testBtn.mouseUp(altDrag);
+        EXPECT_TRUE(clickCount == 0, "SUITE-039: Alt-click + drag does not trigger ZetaActionButton");
     }
 
     // Parameter formatting/parsing round-trip, Scale Lock mid-hold change, Mono bus & processBlockBypassed

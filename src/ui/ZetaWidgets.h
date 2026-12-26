@@ -318,10 +318,12 @@ public:
     explicit ZetaPerformanceDeck(zeta_plugin::OpenZetaProcessor& proc);
 
     void updateFromSnapshot(uint64_t heldLo, uint64_t heldHi, int pitchBend14, int modWheel7);
+    void releaseActiveInputs();
     void paint(juce::Graphics& g) override;
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
+    void mouseDoubleClick(const juce::MouseEvent& e) override;
 
 private:
     enum class DragTarget : uint8_t { None = 0, PitchWheel, ModWheel, Keys };

@@ -89,6 +89,7 @@ private:
     void buildSynthPage();
     void buildMatrixFxPage();
     void layoutLogicalStage();
+    void updateWindowGeometry(float desiredScale);
     void paintStageBackground(juce::Graphics& g) const;
     void paintSynthPageCards(juce::Graphics& g) const;
     void paintMatrixFxPageCards(juce::Graphics& g) const;
@@ -211,13 +212,16 @@ private:
     std::unique_ptr<suite::PatchBrowserComponent> patchBrowser_;
     std::unique_ptr<suite::ExtendedSettingsDialog> settingsDialog_;
     std::unique_ptr<juce::FileChooser> fileChooser_;
-    juce::TooltipWindow tooltipWindow_{this, 320};
+    std::unique_ptr<juce::TooltipWindow> tooltipWindow_;
+    juce::ComponentBoundsConstrainer constrainer_;
 
     int activeTab_ = 0;
     int selectedOsc_ = 0;
     int selectedEg_ = 0;
     int selectedLfo_ = 0;
     float zoomScale_ = 1.0f;
+    bool inResizeGuard_ = false;
+    bool browserAuditionActive_ = false;
     bool dragOver_ = false;
     juce::String statusBanner_;
     int statusBannerTicks_ = 0;

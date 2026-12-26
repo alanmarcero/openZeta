@@ -373,10 +373,14 @@ public:
 
 inline void Tab::mouseDown(const juce::MouseEvent &e)
 {
-    if (!e.mods.isPopupMenu())
+    if (!e.mods.isPopupMenu() && !e.mods.isAltDown())
         driver.zoomTo(index);
 }
-inline void Shade::mouseDown(const juce::MouseEvent &) { driver.zoomTo(-1); }
+inline void Shade::mouseDown(const juce::MouseEvent &e)
+{
+    if (!e.mods.isPopupMenu() && !e.mods.isAltDown())
+        driver.zoomTo(-1);
+}
 inline bool Shade::keyPressed(const juce::KeyPress &k)
 {
     if (k == juce::KeyPress::escapeKey && driver.zoomedSection() >= 0) {

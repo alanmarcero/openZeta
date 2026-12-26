@@ -241,8 +241,11 @@ public:
 
     void setZoomPercent(int pct)
     {
-        if (pct == 50 || pct == 75 || pct == 100 || pct == 125 || pct == 150 || pct == 200)
+        if (pct == 50 || pct == 75 || pct == 100 || pct == 125 || pct == 150 || pct == 200) {
             zoomBox_.setSelectedId(pct, juce::dontSendNotification);
+            return;
+        }
+        zoomBox_.setText(juce::String(std::clamp(pct, 25, 400)) + "%", juce::dontSendNotification);
     }
 
     void updateTelemetry(float peakL, float peakR, float grDb, bool clipped, int voices, float cpuPct)
@@ -352,7 +355,7 @@ public:
         r.removeFromLeft(1);
         abBBtn_.setBounds(r.removeFromLeft(22));
         r.removeFromLeft(2);
-        abCopyBtn_.setBounds(r.removeFromLeft(34));
+        abCopyBtn_.setBounds(r.removeFromLeft(42));
         r.removeFromLeft(gap * 2);
 
         // Right-aligned utilities
@@ -451,7 +454,12 @@ private:
             if (!menuGesture_) Control::mouseDown(e);
         }
         void mouseDrag(const juce::MouseEvent &e) override { if (!menuGesture_) Control::mouseDrag(e); }
-        void mouseUp(const juce::MouseEvent &e) override { if (!menuGesture_) Control::mouseUp(e); }
+        void mouseUp(const juce::MouseEvent &e) override
+        {
+            if (!menuGesture_)
+                Control::mouseUp(e);
+            menuGesture_ = false;
+        }
         void mouseDoubleClick(const juce::MouseEvent &e) override { if (!isMenuClick(e)) Control::mouseDoubleClick(e); }
         bool menuGesture_ = false;
     };
@@ -506,7 +514,7 @@ private:
     WavDragButton wavBtn_{"WAV"};
     MidiDragButton midBtn_{"MID"};
     NoMenuClick<juce::TextButton> fxBtn_{"FX"}, kbBtn_{"KB"}, settingsBtn_{"Setup"};
-    juce::ComboBox zoomBox_;
+    NoMenuClick<juce::ComboBox> zoomBox_;
 
     juce::Rectangle<int> meterBounds_;
     int abActive_ = 0;

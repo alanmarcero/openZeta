@@ -86,10 +86,13 @@ public:
 
         addAndMakeVisible(closeBtn_);
         closeBtn_.setButtonText("Close");
+        closeBtn_.setTooltip("Close Patch & Bank Browser (Esc)");
         closeBtn_.onClick = [this]() { closeBrowser(); };
 
         // Search & Filter controls
         searchBox_.setTitle("Search Patches");
+        searchBox_.setTooltip("Filter patches by name, bank, tag, author, or notes");
+        searchBox_.setJustification(juce::Justification::centredLeft);
         searchBox_.setTextToShowWhenEmpty("Search name, bank, tag, author, notes...", juce::Colours::grey);
         searchBox_.onTextChange = [this]() {
             filter_.searchText = searchBox_.getText();
@@ -99,6 +102,7 @@ public:
         addAndMakeVisible(searchBox_);
 
         catBox_.setTitle("Category Filter");
+        catBox_.setTooltip("Filter patches by musical category");
         catBox_.onChange = [this]() {
             filter_.category = catBox_.getText();
             refreshFilteredList();
@@ -107,9 +111,11 @@ public:
         rebuildCategoryCombo();
 
         saveCatBox_.setTitle("Patch Category");
+        saveCatBox_.setTooltip("Category saved with user patch");
         addChildComponent(saveCatBox_);
 
         tagBox_.setTitle("Tag Filter");
+        tagBox_.setTooltip("Filter patches by user metadata tag");
         tagBox_.onChange = [this]() {
             filter_.requiredTags.clear();
             if (tagBox_.getSelectedId() > 1)
@@ -120,6 +126,7 @@ public:
         refreshTagCombo();
 
         sortBox_.setTitle("Sort Patches");
+        sortBox_.setTooltip("Sort patch list order");
         sortBox_.addItem("Default", static_cast<int>(PatchSort::Default) + 1);
         sortBox_.addItem("Name A-Z", static_cast<int>(PatchSort::NameAsc) + 1);
         sortBox_.addItem("Name Z-A", static_cast<int>(PatchSort::NameDesc) + 1);
@@ -251,51 +258,59 @@ public:
         addAndMakeVisible(patchList_);
 
         // Right pane: Metadata & Actions
+        nameEdit_.setJustification(juce::Justification::centredLeft);
+        nameEdit_.setTooltip("Patch name for Save / Save As");
         nameEdit_.setTextToShowWhenEmpty("Patch Name", juce::Colours::grey);
+        authorEdit_.setJustification(juce::Justification::centredLeft);
+        authorEdit_.setTooltip("Patch author metadata");
         authorEdit_.setTextToShowWhenEmpty("Author", juce::Colours::grey);
         notesEdit_.setMultiLine(true);
+        notesEdit_.setTooltip("Patch performance notes");
         notesEdit_.setTextToShowWhenEmpty("Notes...", juce::Colours::grey);
+        tagsEdit_.setJustification(juce::Justification::centredLeft);
+        tagsEdit_.setTooltip("Comma-separated search tags");
         tagsEdit_.setTextToShowWhenEmpty("Tags (comma separated: Warm, Poly...)", juce::Colours::grey);
         addAndMakeVisible(nameEdit_);
         addAndMakeVisible(authorEdit_);
         addAndMakeVisible(notesEdit_);
         addAndMakeVisible(tagsEdit_);
 
-        auto wireBtn = [this](juce::TextButton &b, const juce::String &txt, std::function<void()> fn) {
+        auto wireBtn = [this](juce::TextButton &b, const juce::String &txt, const juce::String &tip, std::function<void()> fn) {
             b.setButtonText(txt);
+            b.setTooltip(tip);
             b.onClick = std::move(fn);
             addAndMakeVisible(b);
         };
-        auto wireOptBtn = [&](juce::TextButton &b, const juce::String &txt, bool enabled, std::function<void()> fn) {
-            wireBtn(b, txt, std::move(fn));
+        auto wireOptBtn = [&](juce::TextButton &b, const juce::String &txt, const juce::String &tip, bool enabled, std::function<void()> fn) {
+            wireBtn(b, txt, tip, std::move(fn));
             b.setEnabled(enabled);
         };
 
-        wireBtn(saveMetaBtn_, "Save Meta", [this]() { commitInspectorMeta(); });
-        wireBtn(favToggleBtn_, "Star Fav", [this]() { toggleSelectedFavorite(); });
-        wireBtn(setDefaultBtn_, "Set Default", [this]() {
+        wireBtn(saveMetaBtn_, "Save Meta", "Save Author, Tags, and Notes metadata for selected patch", [this]() { commitInspectorMeta(); });
+        wireBtn(favToggleBtn_, "Star Fav", "Toggle favorite star on selected patch", [this]() { toggleSelectedFavorite(); });
+        wireBtn(setDefaultBtn_, "Set Default", "Set selected patch as the startup default patch", [this]() {
             if (selectedPatch_.uri.isNotEmpty())
                 manager_.setDefaultPatchUri(selectedPatch_.uri);
         });
-        wireBtn(addToPlBtn_, "+To Setlist", [this]() { addSelectedToFirstPlaylist(); });
-        wireOptBtn(saveBtn_, "Save", static_cast<bool>(cb_.onSavePatch), [this]() {
+        wireBtn(addToPlBtn_, "+To Setlist", "Add selected patch to stage setlist / playlist", [this]() { addSelectedToFirstPlaylist(); });
+        wireOptBtn(saveBtn_, "Save", "Overwrite current user patch", static_cast<bool>(cb_.onSavePatch), [this]() {
             if (cb_.onSavePatch)
                 cb_.onSavePatch(nameEdit_.getText().trim(), hasNativeCats_ ? saveCatBox_.getText() : catBox_.getText());
         });
-        wireOptBtn(saveAsBtn_, "Save As", static_cast<bool>(cb_.onSavePatchAs), [this]() {
+        wireOptBtn(saveAsBtn_, "Save As", "Save current sound as a new user patch", static_cast<bool>(cb_.onSavePatchAs), [this]() {
             if (cb_.onSavePatchAs)
                 cb_.onSavePatchAs(nameEdit_.getText().trim(), hasNativeCats_ ? saveCatBox_.getText() : catBox_.getText());
         });
-        wireOptBtn(revertBtn_, "Revert", static_cast<bool>(cb_.onRevertPatch), [this]() { if (cb_.onRevertPatch) cb_.onRevertPatch(); });
-        wireOptBtn(initBtn_, "Init", static_cast<bool>(cb_.onInitPatch), [this]() { if (cb_.onInitPatch) cb_.onInitPatch(); });
-        wireOptBtn(mutSubtleBtn_, "Mut 8%", static_cast<bool>(cb_.onMutatePatch), [this]() { if (cb_.onMutatePatch) cb_.onMutatePatch(0.08f); });
-        wireOptBtn(mutMedBtn_, "Mut 20%", static_cast<bool>(cb_.onMutatePatch), [this]() { if (cb_.onMutatePatch) cb_.onMutatePatch(0.20f); });
-        wireOptBtn(mutFullBtn_, "Rand", static_cast<bool>(cb_.onMutatePatch), [this]() { if (cb_.onMutatePatch) cb_.onMutatePatch(1.00f); });
-        wireOptBtn(copyBtn_, "Copy", static_cast<bool>(cb_.onCopyPatch), [this]() { if (cb_.onCopyPatch) cb_.onCopyPatch(); });
-        wireOptBtn(pasteBtn_, "Paste", static_cast<bool>(cb_.onPastePatch), [this]() { if (cb_.onPastePatch) cb_.onPastePatch(); });
-        wireOptBtn(importBtn_, "Import", static_cast<bool>(cb_.onImportFiles), [this]() { if (cb_.onImportFiles) cb_.onImportFiles(); });
-        wireOptBtn(exportSyxBtn_, "Exp .syx", static_cast<bool>(cb_.onExportSyx), [this]() { if (cb_.onExportSyx) cb_.onExportSyx(); });
-        wireOptBtn(exportZipBtn_, "Exp .zip", static_cast<bool>(cb_.onExportZip), [this]() { if (cb_.onExportZip) cb_.onExportZip(); });
+        wireOptBtn(revertBtn_, "Revert", "Revert live edits back to stored patch", static_cast<bool>(cb_.onRevertPatch), [this]() { if (cb_.onRevertPatch) cb_.onRevertPatch(); });
+        wireOptBtn(initBtn_, "Init", "Load clean initial template patch", static_cast<bool>(cb_.onInitPatch), [this]() { if (cb_.onInitPatch) cb_.onInitPatch(); });
+        wireOptBtn(mutSubtleBtn_, "Mut 8%", "Subtly mutate current patch parameters (8%)", static_cast<bool>(cb_.onMutatePatch), [this]() { if (cb_.onMutatePatch) cb_.onMutatePatch(0.08f); });
+        wireOptBtn(mutMedBtn_, "Mut 20%", "Moderately mutate current patch parameters (20%)", static_cast<bool>(cb_.onMutatePatch), [this]() { if (cb_.onMutatePatch) cb_.onMutatePatch(0.20f); });
+        wireOptBtn(mutFullBtn_, "Rand", "Randomize patch parameters", static_cast<bool>(cb_.onMutatePatch), [this]() { if (cb_.onMutatePatch) cb_.onMutatePatch(1.00f); });
+        wireOptBtn(copyBtn_, "Copy", "Copy current patch to clipboard", static_cast<bool>(cb_.onCopyPatch), [this]() { if (cb_.onCopyPatch) cb_.onCopyPatch(); });
+        wireOptBtn(pasteBtn_, "Paste", "Paste patch from clipboard", static_cast<bool>(cb_.onPastePatch), [this]() { if (cb_.onPastePatch) cb_.onPastePatch(); });
+        wireOptBtn(importBtn_, "Import", "Import patch or bank files from disk", static_cast<bool>(cb_.onImportFiles), [this]() { if (cb_.onImportFiles) cb_.onImportFiles(); });
+        wireOptBtn(exportSyxBtn_, "Exp .syx", "Export patch or bank file", static_cast<bool>(cb_.onExportSyx), [this]() { if (cb_.onExportSyx) cb_.onExportSyx(); });
+        wireOptBtn(exportZipBtn_, "Exp .zip", "Export portable .zip soundbank pack", static_cast<bool>(cb_.onExportZip), [this]() { if (cb_.onExportZip) cb_.onExportZip(); });
 
         reload();
     }
@@ -893,7 +908,7 @@ private:
         }
         if (menu.getNumItems() == 0)
             return;
-        menu.showMenuAsync(juce::PopupMenu::Options{},
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&bankList_),
                            [safe = juce::Component::SafePointer<PatchBrowserComponent>(this), item](int res) {
                                if (safe == nullptr || res == 0)
                                    return;
@@ -1073,7 +1088,7 @@ private:
             menu.addItem(10, "Reveal Bank File in Explorer / Finder");
         }
 
-        menu.showMenuAsync(juce::PopupMenu::Options{},
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&patchList_),
             [safe = juce::Component::SafePointer<PatchBrowserComponent>(this), rec, isDefault](int res) {
                 if (safe == nullptr || res == 0)
                     return;
@@ -1337,16 +1352,16 @@ private:
         aw->addTextEditor("name", "My Bank", "Bank Name:");
         aw->addButton("Create", 1, juce::KeyPress(juce::KeyPress::returnKey));
         aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-        aw->enterModalState(true, juce::ModalCallbackFunction::create([this,
+        aw->enterModalState(true, juce::ModalCallbackFunction::create([
             safeAw = juce::Component::SafePointer<juce::AlertWindow>(aw),
             safe = juce::Component::SafePointer<PatchBrowserComponent>(this)](int res) {
-            if (res != 1 || safe == nullptr || safeAw == nullptr || !cb_.onCreateUserBank)
+            if (res != 1 || safe == nullptr || safeAw == nullptr || !safe->cb_.onCreateUserBank)
                 return;
             const auto name = safeAw->getTextEditorContents("name").trim();
             if (name.isEmpty())
                 return;
-            cb_.onCreateUserBank(name);
-            reload();
+            safe->cb_.onCreateUserBank(name);
+            safe->reload();
         }), true);
     }
 
@@ -1408,7 +1423,7 @@ private:
         aw->addTextEditor("name", "Live Set 1", "Name:");
         aw->addButton("Create", 1, juce::KeyPress(juce::KeyPress::returnKey));
         aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-        aw->enterModalState(true, juce::ModalCallbackFunction::create([this,
+        aw->enterModalState(true, juce::ModalCallbackFunction::create([
             safeAw = juce::Component::SafePointer<juce::AlertWindow>(aw),
             safe = juce::Component::SafePointer<PatchBrowserComponent>(this)](int res) {
             if (res != 1 || safe == nullptr || safeAw == nullptr)
@@ -1416,8 +1431,8 @@ private:
             const auto name = safeAw->getTextEditorContents("name").trim();
             if (name.isEmpty())
                 return;
-            manager_.createPlaylist(name);
-            rebuildBankRows();
+            safe->manager_.createPlaylist(name);
+            safe->rebuildBankRows();
         }), true);
     }
 
@@ -1437,19 +1452,49 @@ private:
     bool favoritesViaNav_ = false;
     std::unique_ptr<juce::FileChooser> sourceChooser_;
 
+    template <typename Control>
+    struct NoMenuClick : Control
+    {
+        using Control::Control;
+        static bool isMenuClick(const juce::MouseEvent &e) noexcept { return e.mods.isPopupMenu() || e.mods.isAltDown(); }
+        void mouseDown(const juce::MouseEvent &e) override
+        {
+            menuGesture_ = isMenuClick(e);
+            if (!menuGesture_)
+                Control::mouseDown(e);
+        }
+        void mouseDrag(const juce::MouseEvent &e) override
+        {
+            if (!menuGesture_)
+                Control::mouseDrag(e);
+        }
+        void mouseUp(const juce::MouseEvent &e) override
+        {
+            if (!menuGesture_)
+                Control::mouseUp(e);
+            menuGesture_ = false;
+        }
+        void mouseDoubleClick(const juce::MouseEvent &e) override
+        {
+            if (!isMenuClick(e))
+                Control::mouseDoubleClick(e);
+        }
+        bool menuGesture_ = false;
+    };
+
     BankListModel bankModel_;
     juce::ListBox bankList_{"Banks"}, patchList_{"Patches"};
-    juce::TextButton closeBtn_, showInitBtn_, favOnlyBtn_, hideDupBtn_, auditionBtn_;
-    juce::TextButton importBankBtn_;
-    juce::TextButton bankUpBtn_, bankDownBtn_, addBankBtn_, addPlaylistBtn_;
-    juce::TextButton renBankBtn_, dupBankBtn_, delBankBtn_, midiBankBtn_;
-    juce::TextButton addFolderBtn_, addFileBtn_, removeSrcBtn_, rescanBtn_, revealBtn_;
+    NoMenuClick<juce::TextButton> closeBtn_, showInitBtn_, favOnlyBtn_, hideDupBtn_, auditionBtn_;
+    NoMenuClick<juce::TextButton> importBankBtn_;
+    NoMenuClick<juce::TextButton> bankUpBtn_, bankDownBtn_, addBankBtn_, addPlaylistBtn_;
+    NoMenuClick<juce::TextButton> renBankBtn_, dupBankBtn_, delBankBtn_, midiBankBtn_;
+    NoMenuClick<juce::TextButton> addFolderBtn_, addFileBtn_, removeSrcBtn_, rescanBtn_, revealBtn_;
     juce::TextEditor searchBox_, nameEdit_, authorEdit_, notesEdit_, tagsEdit_;
-    juce::ComboBox catBox_, tagBox_, sortBox_, saveCatBox_;
-    juce::TextButton saveMetaBtn_, favToggleBtn_, setDefaultBtn_, addToPlBtn_;
-    juce::TextButton saveBtn_, saveAsBtn_, revertBtn_, initBtn_;
-    juce::TextButton mutSubtleBtn_, mutMedBtn_, mutFullBtn_;
-    juce::TextButton copyBtn_, pasteBtn_, importBtn_, exportSyxBtn_, exportZipBtn_;
+    NoMenuClick<juce::ComboBox> catBox_, tagBox_, sortBox_, saveCatBox_;
+    NoMenuClick<juce::TextButton> saveMetaBtn_, favToggleBtn_, setDefaultBtn_, addToPlBtn_;
+    NoMenuClick<juce::TextButton> saveBtn_, saveAsBtn_, revertBtn_, initBtn_;
+    NoMenuClick<juce::TextButton> mutSubtleBtn_, mutMedBtn_, mutFullBtn_;
+    NoMenuClick<juce::TextButton> copyBtn_, pasteBtn_, importBtn_, exportSyxBtn_, exportZipBtn_;
 };
 
 } // namespace suite

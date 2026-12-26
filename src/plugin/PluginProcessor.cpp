@@ -335,8 +335,10 @@ bool OpenZetaProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
 
 void OpenZetaProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) {
     juce::ScopedNoDenormals noDenormals;
-    midiMessages.clear();
+    juce::ignoreUnused(midiMessages);
     buffer.clear();
+    UiCmd dropped;
+    while (uiQueue_.pop(dropped)) {}
     if (!bypassReleased_) {
         bypassReleased_ = true;
         rtHeldLo_ = 0u;

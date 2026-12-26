@@ -174,8 +174,11 @@ void ZetaRotaryKnob::InnerSlider::mouseDown(const juce::MouseEvent& e) {
         return;
     }
     if (e.mods.isCommandDown()) {
-        if (auto* p = owner_.apvts_.getParameter(owner_.paramId_))
+        if (auto* p = owner_.apvts_.getParameter(owner_.paramId_)) {
+            p->beginChangeGesture();
             p->setValueNotifyingHost(p->getDefaultValue());
+            p->endChangeGesture();
+        }
         return;
     }
     juce::Slider::mouseDown(e);
@@ -333,8 +336,11 @@ void ZetaVerticalFader::InnerSlider::mouseDown(const juce::MouseEvent& e) {
         return;
     }
     if (e.mods.isCommandDown()) {
-        if (auto* p = owner_.apvts_.getParameter(owner_.paramId_))
+        if (auto* p = owner_.apvts_.getParameter(owner_.paramId_)) {
+            p->beginChangeGesture();
             p->setValueNotifyingHost(p->getDefaultValue());
+            p->endChangeGesture();
+        }
         return;
     }
     juce::Slider::mouseDown(e);
@@ -468,8 +474,11 @@ void ZetaMatrixBar::InnerSlider::mouseDown(const juce::MouseEvent& e) {
         return;
     }
     if (e.mods.isCommandDown()) {
-        if (auto* p = owner_.apvts_.getParameter(owner_.paramId_))
+        if (auto* p = owner_.apvts_.getParameter(owner_.paramId_)) {
+            p->beginChangeGesture();
             p->setValueNotifyingHost(p->getDefaultValue());
+            p->endChangeGesture();
+        }
         return;
     }
     juce::Slider::mouseDown(e);
@@ -1058,9 +1067,19 @@ void ZetaXyMorphPad::mouseUp(const juce::MouseEvent&) {
     if (auto* py = apvts_.getParameter("xy_y")) py->endChangeGesture();
 }
 
-void ZetaXyMorphPad::mouseDoubleClick(const juce::MouseEvent&) {
-    if (auto* px = apvts_.getParameter("xy_x")) px->setValueNotifyingHost(0.5f);
-    if (auto* py = apvts_.getParameter("xy_y")) py->setValueNotifyingHost(0.5f);
+void ZetaXyMorphPad::mouseDoubleClick(const juce::MouseEvent& e) {
+    if (e.mods.isPopupMenu() || e.mods.isAltDown())
+        return;
+    if (auto* px = apvts_.getParameter("xy_x")) {
+        px->beginChangeGesture();
+        px->setValueNotifyingHost(0.5f);
+        px->endChangeGesture();
+    }
+    if (auto* py = apvts_.getParameter("xy_y")) {
+        py->beginChangeGesture();
+        py->setValueNotifyingHost(0.5f);
+        py->endChangeGesture();
+    }
     syncFromApvts();
 }
 
@@ -1241,17 +1260,43 @@ void ZetaPerformanceDeck::mouseDrag(const juce::MouseEvent& e) {
     }
 }
 
+void ZetaPerformanceDeck::releaseActiveInputs() {
+    bool changed = false;
+    if (dragTarget_ == DragTarget::PitchWheel || bend14_ != 8192) {
+        if (dragTarget_ == DragTarget::PitchWheel) {
+            bend14_ = 8192;
+            proc_.sendUiPitchBend(8192);
+            changed = true;
+        }
+    }
+    if (mouseHeldNote_ >= 0) {
+        proc_.sendUiNoteOff(mouseHeldNote_);
+        mouseHeldNote_ = -1;
+        changed = true;
+    }
+    dragTarget_ = DragTarget::None;
+    if (changed)
+        repaint();
+}
+
 void ZetaPerformanceDeck::mouseUp(const juce::MouseEvent&) {
-    if (dragTarget_ == DragTarget::PitchWheel) {
+    releaseActiveInputs();
+}
+
+void ZetaPerformanceDeck::mouseDoubleClick(const juce::MouseEvent& e) {
+    if (e.mods.isPopupMenu() || e.mods.isAltDown())
+        return;
+    if (pitchWheelRect().contains(e.position)) {
         bend14_ = 8192;
         proc_.sendUiPitchBend(8192);
         repaint();
-    } else if (dragTarget_ == DragTarget::Keys && mouseHeldNote_ >= 0) {
-        proc_.sendUiNoteOff(mouseHeldNote_);
-        mouseHeldNote_ = -1;
+        return;
+    }
+    if (modWheelRect().contains(e.position)) {
+        mod7_ = 0;
+        proc_.sendUiModWheel(0);
         repaint();
     }
-    dragTarget_ = DragTarget::None;
 }
 
 void ZetaPerformanceDeck::paint(juce::Graphics& g) {

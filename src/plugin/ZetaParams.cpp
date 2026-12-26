@@ -65,9 +65,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
                 return (pct > 0 ? "+" : "") + juce::String(pct) + "%";
             })
             .withValueFromStringFunction([parseNum, lo, hi](const juce::String& s) {
-                const float raw = parseNum(s);
-                const float val = (s.containsChar('%') || std::abs(raw) > 1.0f) ? (raw * 0.01f) : raw;
-                return std::clamp(val, lo, hi);
+                return std::clamp(parseNum(s) * 0.01f, lo, hi);
             });
     };
     auto centeredShaperAttr = [parseNum]() {
@@ -77,10 +75,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
                 return (pct > 0 ? "+" : "") + juce::String(pct) + "%";
             })
             .withValueFromStringFunction([parseNum](const juce::String& s) {
-                const float raw = parseNum(s);
-                if (s.containsChar('%') || raw < 0.0f || raw > 1.0f)
-                    return std::clamp(0.5f + raw / 200.0f, 0.0f, 1.0f);
-                return std::clamp(raw, 0.0f, 1.0f);
+                return std::clamp(0.5f + parseNum(s) / 200.0f, 0.0f, 1.0f);
             });
     };
     auto panAttr = [parseNum]() {
@@ -261,10 +256,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
                     return (ct > 0 ? "+" : "") + juce::String(ct) + " ct";
                 })
                 .withValueFromStringFunction([parseNum](const juce::String& s) {
-                    const float raw = parseNum(s);
-                    const float val = (s.toLowerCase().contains("ct") || s.containsChar('c') || std::abs(raw) > 1.0f)
-                        ? (raw * 0.01f) : raw;
-                    return std::clamp(val, -1.0f, 1.0f);
+                    return std::clamp(parseNum(s) * 0.01f, -1.0f, 1.0f);
                 })));
         grpOsc->addChild(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID{oscParamId(o, "phase"), 1}, pfx + "Phase / Multi Detune",
@@ -274,8 +266,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
                 .withValueFromStringFunction([parseNum](const juce::String& s) {
                     const float raw = parseNum(s);
                     if (s.containsChar('%')) return std::clamp(raw * 0.01f, 0.0f, 1.0f);
-                    const float val = (s.toLowerCase().contains("deg") || raw > 1.0f) ? (raw / 360.0f) : raw;
-                    return std::clamp(val, 0.0f, 1.0f);
+                    return std::clamp(raw / 360.0f, 0.0f, 1.0f);
                 })));
         grpOsc->addChild(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID{oscParamId(o, "bus"), 1}, pfx + "Filter Bus 1/2",
@@ -343,8 +334,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
                     float val = parseNum(low);
                     if (low.contains("khz") || (low.endsWithChar('k') && val <= 25.0f))
                         val *= 1000.0f;
-                    if (!low.contains("hz") && val >= 0.0f && val <= 1.0f)
-                        return val;
                     const float hz = std::clamp(val, 20.0f, 20000.0f);
                     return std::clamp(std::log(hz / 20.0f) / std::log(1000.0f), 0.0f, 1.0f);
                 })));
@@ -362,9 +351,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
                 .withValueFromStringFunction([parseNum](const juce::String& s) {
                     const float raw = parseNum(s);
                     if (s.containsChar('%')) return std::clamp(raw * 0.01f, -1.0f, 1.0f);
-                    if (s.toLowerCase().contains("oct") || std::abs(raw) > 1.0f)
-                        return std::clamp(raw * 0.5f, -1.0f, 1.0f);
-                    return std::clamp(raw, -1.0f, 1.0f);
+                    return std::clamp(raw * 0.5f, -1.0f, 1.0f);
                 })));
         grpFlt->addChild(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID{fltParamId(f, "pan"), 1}, pfx + "Pan",
@@ -483,7 +470,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
                     if (low == "free") return 0.5f;
                     const float raw = parseNum(low);
                     if (low.containsChar('%')) return std::clamp(raw * 0.01f, 0.0f, 1.0f);
-                    return std::clamp((low.contains("deg") || raw > 1.0f) ? (raw / 360.0f) : raw, 0.0f, 1.0f);
+                    return std::clamp(raw / 360.0f, 0.0f, 1.0f);
                 })));
         grpLfos->addChild(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID{lfoParamId(l, "delay"), 1}, pfx + "Delay",
@@ -581,10 +568,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
             })
             .withValueFromStringFunction([parseNum](const juce::String& s) {
                 if (s.containsChar('%')) return std::clamp(parseNum(s) * 0.01f, 0.0f, 1.0f);
-                const float raw = parseNum(s);
-                if (raw <= -1.0f || s.toLowerCase().contains("db"))
-                    return std::clamp((raw + 34.0f) / 32.0f, 0.0f, 1.0f);
-                return std::clamp(raw, 0.0f, 1.0f);
+                return std::clamp((parseNum(s) + 34.0f) / 32.0f, 0.0f, 1.0f);
             })));
     grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"comp_ratio", 1}, "Compressor Ratio",
@@ -598,9 +582,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
                 if (s.containsChar('%')) return std::clamp(parseNum(s) * 0.01f, 0.0f, 1.0f);
                 const auto colon = s.indexOfChar(':');
                 const float r = parseNum(colon > 0 ? s.substring(0, colon) : s);
-                if (colon > 0 || r >= 1.5f)
-                    return std::clamp((r - 1.5f) / 10.5f, 0.0f, 1.0f);
-                return std::clamp(r, 0.0f, 1.0f);
+                return std::clamp((r - 1.5f) / 10.5f, 0.0f, 1.0f);
             })));
     grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"comp_gain", 1}, "Compressor Gain",
@@ -612,8 +594,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
             })
             .withValueFromStringFunction([parseNum](const juce::String& s) {
                 if (s.containsChar('%')) return std::clamp(parseNum(s) * 0.01f, 0.0f, 1.0f);
-                const float raw = parseNum(s);
-                return std::clamp((s.toLowerCase().contains("db") || raw > 1.0f) ? (raw / 14.0f) : raw, 0.0f, 1.0f);
+                return std::clamp(parseNum(s) / 14.0f, 0.0f, 1.0f);
             })));
 
     grpFx->addChild(std::make_unique<juce::AudioParameterChoice>(
@@ -679,9 +660,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
                 .withValueFromStringFunction([parseNum](const juce::String& s) {
                     const float raw = parseNum(s);
                     if (s.containsChar('%')) return std::clamp(raw * 0.01f, 0.0f, 1.0f);
-                    if (s.toLowerCase().contains("db") || raw < 0.0f || raw > 1.0f)
-                        return std::clamp(0.5f + raw / 24.0f, 0.0f, 1.0f);
-                    return std::clamp(raw, 0.0f, 1.0f);
+                    return std::clamp(0.5f + raw / 24.0f, 0.0f, 1.0f);
                 })));
     }
     grpFx->addChild(std::make_unique<juce::AudioParameterChoice>(

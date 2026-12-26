@@ -103,8 +103,14 @@ OpenZetaEditor::OpenZetaEditor(OpenZetaProcessor& processor)
     setSelectedEg(zeta::kEgAmpIdx);
     setSelectedLfo(0);
 
-    layoutLogicalStage();
-    setSize(kLogicalW, currentLogicalHeight());
+    const auto& ext = proc_.extendedSettings();
+    if (ext.tooltipsEnabled)
+        tooltipWindow_ = std::make_unique<juce::TooltipWindow>(this, 320);
+
+    zoomScale_ = std::clamp(ext.uiScale > 0.1f ? ext.uiScale : 1.0f, 0.5f, 2.0f);
+    setConstrainer(&constrainer_);
+    setResizable(true, true);
+    updateWindowGeometry(zoomScale_);
 
     refreshFromProcessorNow();
     startTimerHz(30);
@@ -112,6 +118,18 @@ OpenZetaEditor::OpenZetaEditor(OpenZetaProcessor& processor)
 
 OpenZetaEditor::~OpenZetaEditor() {
     stopTimer();
+    if (browserAuditionActive_) {
+        browserAuditionActive_ = false;
+        proc_.sendUiNoteOff(60);
+    }
+    if (perfDeck_ != nullptr)
+        perfDeck_->releaseActiveInputs();
+    juce::PopupMenu::dismissAllActiveMenus();
+    fileChooser_.reset();
+    settingsDialog_.reset();
+    patchBrowser_.reset();
+    tooltipWindow_.reset();
+    setConstrainer(nullptr);
 }
 
 int OpenZetaEditor::currentLogicalHeight() const noexcept {
@@ -133,8 +151,12 @@ void OpenZetaEditor::buildToolbarAndHeader() {
     cb.onUndo = [this]() { proc_.undoEdit(); refreshFromProcessorNow(); };
     cb.onRedo = [this]() { proc_.redoEdit(); refreshFromProcessorNow(); };
     cb.onSelectAb = [this](int slot) { proc_.selectAbSlot(slot); refreshFromProcessorNow(); };
-    cb.onCopyAb = [this]() { proc_.copyAbSlot(); };
-    cb.onPanic = [this]() { proc_.triggerPanic(); };
+    cb.onCopyAb = [this]() { proc_.copyAbSlot(); refreshFromProcessorNow(); };
+    cb.onPanic = [this]() {
+        proc_.triggerPanic();
+        if (perfDeck_ != nullptr)
+            perfDeck_->releaseActiveInputs();
+    };
     cb.onMasterVolumeChanged = [this](float db) { proc_.setMasterVolumeDb(db); };
     cb.onLimiterModeChanged = [this](int mode) { proc_.setLimiterMode(mode); };
     cb.onMasterLockToggled = [this](bool locked) { proc_.setMasterLocked(locked); };
@@ -385,8 +407,13 @@ void OpenZetaEditor::buildSynthPage() {
         "ARP ENABLE", "Enable tempo-synced MIDI Arpeggiator", ZetaPalette::emerald);
     arpOnBtn_->setHasLedDot(true, false);
     arpOnBtn_->onClick = [this]() {
-        if (auto* p = proc_.apvts().getParameter("arp_on"))
+        if (proc_.midiCc().isLocked("arp_on"))
+            return;
+        if (auto* p = proc_.apvts().getParameter("arp_on")) {
+            p->beginChangeGesture();
             p->setValueNotifyingHost(p->getValue() >= 0.5f ? 0.0f : 1.0f);
+            p->endChangeGesture();
+        }
         refreshFromProcessorNow();
     };
     synthPage_.addAndMakeVisible(*arpOnBtn_);
@@ -662,11 +689,38 @@ void OpenZetaEditor::layoutLogicalStage() {
         settingsDialog_->setBounds(80, 44, kLogicalW - 160, logH - 72);
 }
 
+void OpenZetaEditor::updateWindowGeometry(float desiredScale) {
+    inResizeGuard_ = true;
+    zoomScale_ = std::clamp(desiredScale, 0.5f, 2.0f);
+    const int lh = currentLogicalHeight();
+    constrainer_.setFixedAspectRatio(static_cast<double>(kLogicalW) / static_cast<double>(lh));
+    constrainer_.setSizeLimits(
+        static_cast<int>(std::lround(static_cast<double>(kLogicalW) * 0.5)),
+        static_cast<int>(std::lround(static_cast<double>(lh) * 0.5)),
+        kLogicalW * 2,
+        lh * 2);
+    if (toolbar_ != nullptr)
+        toolbar_->setZoomPercent(static_cast<int>(std::lround(zoomScale_ * 100.0f)));
+    setSize(static_cast<int>(std::lround(static_cast<float>(kLogicalW) * zoomScale_)),
+            static_cast<int>(std::lround(static_cast<float>(lh) * zoomScale_)));
+    inResizeGuard_ = false;
+    layoutLogicalStage();
+    const float sx = (getWidth() > 0) ? (static_cast<float>(getWidth()) / static_cast<float>(kLogicalW)) : zoomScale_;
+    const float sy = (getHeight() > 0) ? (static_cast<float>(getHeight()) / static_cast<float>(lh)) : zoomScale_;
+    stage_.setTransform(juce::AffineTransform::scale(std::min(sx, sy)));
+}
+
 void OpenZetaEditor::resized() {
     layoutLogicalStage();
-    const float sx = static_cast<float>(getWidth()) / static_cast<float>(kLogicalW);
-    const float sy = static_cast<float>(getHeight()) / static_cast<float>(currentLogicalHeight());
+    const int lh = currentLogicalHeight();
+    const float sx = (getWidth() > 0) ? (static_cast<float>(getWidth()) / static_cast<float>(kLogicalW)) : 1.0f;
+    const float sy = (getHeight() > 0) ? (static_cast<float>(getHeight()) / static_cast<float>(lh)) : 1.0f;
     const float s = std::min(sx, sy);
+    if (!inResizeGuard_ && getWidth() > 0) {
+        zoomScale_ = std::clamp(s, 0.5f, 2.0f);
+        if (toolbar_ != nullptr)
+            toolbar_->setZoomPercent(static_cast<int>(std::lround(zoomScale_ * 100.0f)));
+    }
     stage_.setTransform(juce::AffineTransform::scale(s));
 }
 
@@ -730,11 +784,11 @@ void OpenZetaEditor::setSelectedLfo(int lfo0to7) {
 }
 
 void OpenZetaEditor::setKeyboardVisible(bool visible) {
+    if (!visible && perfDeck_ != nullptr)
+        perfDeck_->releaseActiveInputs();
     proc_.setKeyboardVisible(visible);
     toolbar_->setKeyboardVisibleState(visible);
-    layoutLogicalStage();
-    setSize(static_cast<int>(std::lround(static_cast<float>(kLogicalW) * zoomScale_)),
-            static_cast<int>(std::lround(static_cast<float>(currentLogicalHeight()) * zoomScale_)));
+    updateWindowGeometry(zoomScale_);
 }
 
 void OpenZetaEditor::setZoomScale(float scale) {
@@ -750,17 +804,24 @@ void OpenZetaEditor::setZoomScale(float scale) {
     } else {
         zoomScale_ = std::clamp(scale, 0.5f, 2.0f);
     }
-    toolbar_->setZoomPercent(static_cast<int>(std::lround(zoomScale_ * 100.0f)));
-    setSize(static_cast<int>(std::lround(static_cast<float>(kLogicalW) * zoomScale_)),
-            static_cast<int>(std::lround(static_cast<float>(currentLogicalHeight()) * zoomScale_)));
+    auto s = proc_.extendedSettings();
+    s.uiScale = zoomScale_;
+    proc_.applyExtendedSettings(s);
+    updateWindowGeometry(zoomScale_);
 }
 
 void OpenZetaEditor::resetCurrentOscShapers() {
     proc_.pushUndoSnapshot("Reset Waveshapers");
     for (int s = 0; s < zeta::kNumShapers; ++s) {
+        const auto id = oscShaperParamId(selectedOsc_, s);
+        if (proc_.midiCc().isLocked(id))
+            continue;
         const float def = (s == 10 || s == 11) ? 0.5f : 0.0f;
-        if (auto* p = proc_.apvts().getParameter(oscShaperParamId(selectedOsc_, s)))
+        if (auto* p = proc_.apvts().getParameter(id)) {
+            p->beginChangeGesture();
             p->setValueNotifyingHost(p->convertTo0to1(def));
+            p->endChangeGesture();
+        }
     }
     refreshFromProcessorNow();
 }
@@ -768,8 +829,14 @@ void OpenZetaEditor::resetCurrentOscShapers() {
 void OpenZetaEditor::flattenGraphicEq() {
     proc_.pushUndoSnapshot("Flatten Graphic EQ");
     for (int b = 0; b < zeta::kNumEqBands; ++b) {
-        if (auto* p = proc_.apvts().getParameter(eqBandParamId(b)))
+        const auto id = eqBandParamId(b);
+        if (proc_.midiCc().isLocked(id))
+            continue;
+        if (auto* p = proc_.apvts().getParameter(id)) {
+            p->beginChangeGesture();
             p->setValueNotifyingHost(0.5f);
+            p->endChangeGesture();
+        }
     }
     refreshFromProcessorNow();
 }
@@ -1054,8 +1121,14 @@ void OpenZetaEditor::openPatchBrowser() {
             proc_.selectBankPatch(rec.bankId, rec.slotIndex);
             refreshFromProcessorNow();
         };
-        cb.onAutoAudition = [this]() { proc_.sendUiNoteOn(60, 102); };
-        cb.onStopAudition = [this]() { proc_.sendUiNoteOff(60); };
+        cb.onAutoAudition = [this]() {
+            browserAuditionActive_ = true;
+            proc_.sendUiNoteOn(60, 102);
+        };
+        cb.onStopAudition = [this]() {
+            browserAuditionActive_ = false;
+            proc_.sendUiNoteOff(60);
+        };
         cb.onSavePatch = [this](const juce::String& nm, const juce::String& cat) {
             const auto prefBank = (patchBrowser_ != nullptr) ? patchBrowser_->selectedUserBankId() : juce::String{};
             proc_.saveCurrentPatchToUserBank(nm, cat, false, prefBank);
@@ -1137,6 +1210,10 @@ void OpenZetaEditor::openPatchBrowser() {
 }
 
 void OpenZetaEditor::closePatchBrowser() {
+    if (browserAuditionActive_) {
+        browserAuditionActive_ = false;
+        proc_.sendUiNoteOff(60);
+    }
     if (patchBrowser_ != nullptr)
         patchBrowser_->setVisible(false);
 }
@@ -1151,7 +1228,13 @@ void OpenZetaEditor::openSettingsDialog() {
         cb.onSettingsChanged = [this](const suite::ExtendedSettings& s) {
             const bool layoutChanged = (s.keyboardVisible != proc_.isKeyboardVisible())
                                     || (s.hoverBarEnabled != hoverBar_.isVisible());
+            if (!s.keyboardVisible && perfDeck_ != nullptr)
+                perfDeck_->releaseActiveInputs();
             proc_.applyExtendedSettings(s);
+            if (s.tooltipsEnabled && tooltipWindow_ == nullptr)
+                tooltipWindow_ = std::make_unique<juce::TooltipWindow>(this, 320);
+            else if (!s.tooltipsEnabled)
+                tooltipWindow_.reset();
             const auto th = suite::ToolbarTheme::forTheme(s.theme, ZetaPalette::amber);
             toolbar_->setTheme(th);
             toolbar_->setPostFxActive(s.rt.postFx.enabled);
@@ -1161,11 +1244,8 @@ void OpenZetaEditor::openSettingsDialog() {
                 patchBrowser_->setTheme(th);
             if (settingsDialog_ != nullptr)
                 settingsDialog_->setTheme(th);
-            if (layoutChanged) {
-                layoutLogicalStage();
-                setSize(static_cast<int>(std::lround(static_cast<float>(kLogicalW) * zoomScale_)),
-                        static_cast<int>(std::lround(static_cast<float>(currentLogicalHeight()) * zoomScale_)));
-            }
+            if (layoutChanged)
+                updateWindowGeometry(zoomScale_);
             refreshFromProcessorNow();
         };
         cb.onSaveDefaults = [this]() { proc_.saveDefaultSettings(); };
@@ -1234,20 +1314,22 @@ void OpenZetaEditor::promptImportBankFile() {
     fileChooser_->launchAsync(
         juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
             | juce::FileBrowserComponent::canSelectMultipleItems,
-        [this](const juce::FileChooser& fc) {
+        [safe = juce::Component::SafePointer<OpenZetaEditor>(this)](const juce::FileChooser& fc) {
+            if (safe == nullptr)
+                return;
             const auto results = fc.getResults();
             if (results.isEmpty())
                 return;
             juce::String lastMsg;
             for (const auto& f : results) {
                 if (f.existsAsFile())
-                    proc_.importPresetOrBankFile(f, lastMsg);
+                    safe->proc_.importPresetOrBankFile(f, lastMsg);
             }
-            statusBanner_ = lastMsg;
-            statusBannerTicks_ = 90;
-            if (patchBrowser_ != nullptr && patchBrowser_->isVisible())
-                patchBrowser_->reload();
-            refreshFromProcessorNow();
+            safe->statusBanner_ = lastMsg;
+            safe->statusBannerTicks_ = 90;
+            if (safe->patchBrowser_ != nullptr && safe->patchBrowser_->isVisible())
+                safe->patchBrowser_->reload();
+            safe->refreshFromProcessorNow();
         });
 }
 
@@ -1255,7 +1337,10 @@ void OpenZetaEditor::promptExportFxbOrFxpMenu() {
     juce::PopupMenu m;
     m.addItem(1, "Export Active Full Bank (.fxb)");
     m.addItem(2, "Export Active Single Preset (.fxp)");
-    m.showMenuAsync(juce::PopupMenu::Options{},
+    juce::Component* anchor = (patchBrowser_ != nullptr && patchBrowser_->isVisible())
+        ? static_cast<juce::Component*>(patchBrowser_.get())
+        : static_cast<juce::Component*>(toolbar_.get());
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(anchor != nullptr ? anchor : this),
         [safe = juce::Component::SafePointer<OpenZetaEditor>(this)](int sel) {
             if (safe == nullptr || sel <= 0)
                 return;
@@ -1275,17 +1360,19 @@ void OpenZetaEditor::promptExportBankFxb(bool exportWholeBank, const juce::Strin
         juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(defaultName),
         "*" + ext);
     fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-        [this, exportWholeBank, bankId](const juce::FileChooser& fc) {
+        [safe = juce::Component::SafePointer<OpenZetaEditor>(this), exportWholeBank, bankId](const juce::FileChooser& fc) {
+            if (safe == nullptr)
+                return;
             const auto f = fc.getResult();
             if (f == juce::File())
                 return;
             juce::String msg;
             if (exportWholeBank)
-                proc_.exportBankByIdFxb(bankId, f.withFileExtension(".fxb"), msg);
+                safe->proc_.exportBankByIdFxb(bankId, f.withFileExtension(".fxb"), msg);
             else
-                proc_.exportCurrentPatchFxp(f.withFileExtension(".fxp"), msg);
-            statusBanner_ = msg;
-            statusBannerTicks_ = 90;
+                safe->proc_.exportCurrentPatchFxp(f.withFileExtension(".fxp"), msg);
+            safe->statusBanner_ = msg;
+            safe->statusBannerTicks_ = 90;
         });
 }
 
@@ -1295,13 +1382,15 @@ void OpenZetaEditor::promptExportZipPack() {
         juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("openZeta_UserBanks.zip"),
         "*.zip");
     fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-        [this](const juce::FileChooser& fc) {
+        [safe = juce::Component::SafePointer<OpenZetaEditor>(this)](const juce::FileChooser& fc) {
+            if (safe == nullptr)
+                return;
             const auto f = fc.getResult();
             if (f == juce::File())
                 return;
-            if (proc_.exportUserBanksZip(f.withFileExtension(".zip"))) {
-                statusBanner_ = "Saved soundbank pack to " + f.getFileName();
-                statusBannerTicks_ = 90;
+            if (safe->proc_.exportUserBanksZip(f.withFileExtension(".zip"))) {
+                safe->statusBanner_ = "Saved soundbank pack to " + f.getFileName();
+                safe->statusBannerTicks_ = 90;
             }
         });
 }
@@ -1312,18 +1401,23 @@ void OpenZetaEditor::promptLoadUserWav() {
         juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
         "*.wav;*.aif;*.aiff;*.flac");
     fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-        [this](const juce::FileChooser& fc) {
+        [safe = juce::Component::SafePointer<OpenZetaEditor>(this)](const juce::FileChooser& fc) {
+            if (safe == nullptr)
+                return;
             const auto f = fc.getResult();
             if (!f.existsAsFile())
                 return;
             juce::String msg;
-            if (proc_.loadUserWavFile(selectedOsc_, f, msg)) {
-                if (auto* p = proc_.apvts().getParameter(oscParamId(selectedOsc_, "wave")))
-                    p->setValueNotifyingHost(p->convertTo0to1(static_cast<float>(zeta::kNumFactoryWaves + selectedOsc_)));
+            if (safe->proc_.loadUserWavFile(safe->selectedOsc_, f, msg)) {
+                if (auto* p = safe->proc_.apvts().getParameter(oscParamId(safe->selectedOsc_, "wave"))) {
+                    p->beginChangeGesture();
+                    p->setValueNotifyingHost(p->convertTo0to1(static_cast<float>(zeta::kNumFactoryWaves + safe->selectedOsc_)));
+                    p->endChangeGesture();
+                }
             }
-            statusBanner_ = msg;
-            statusBannerTicks_ = 90;
-            refreshFromProcessorNow();
+            safe->statusBanner_ = msg;
+            safe->statusBannerTicks_ = 90;
+            safe->refreshFromProcessorNow();
         });
 }
 
