@@ -47,6 +47,9 @@ public:
 
     void refreshFromProcessorNow();
     zeta_ui::ZetaPerformanceDeck& performanceDeck() noexcept { return *perfDeck_; }
+    suite::PatchBrowserComponent* patchBrowser() noexcept { return patchBrowser_.get(); }
+    bool isPatchBrowserOpen() const noexcept { return patchBrowser_ != nullptr && patchBrowser_->isVisible(); }
+    suite::SuiteToolbar& toolbar() noexcept { return *toolbar_; }
 
     // Automated UI overlap & tooltip audit used by OpenZetaShot and test_zeta_ui (returns empty string on PASS).
     juce::String runGeometryAndTooltipAudit();

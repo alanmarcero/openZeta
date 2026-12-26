@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -444,6 +445,194 @@ void testSuiteInvariantsSampleRatesBlockSizesAndUi(const juce::File& tmpDir) {
                     "exportUserBanksZip packages user banks and patch-db.json");
         proc.renameUserBank(createdBankId, "Zeta Vault Renamed");
         proc.deleteUserBank(proc.currentBankId());
+
+        // Wave 3.1: 100% All-350-Parameter getValueForText(getText(norm)) 1-Step Round-Trip + Bare Unitless Inputs
+        {
+            int roundTripFailures = 0;
+            for (auto* rawP : proc.getParameters()) {
+                auto* rp = dynamic_cast<juce::RangedAudioParameter*>(rawP);
+                if (rp == nullptr)
+                    continue;
+                const auto rng = rp->getNormalisableRange();
+                const float zeroOrUnityNorm = (rng.start < 0.0f && rng.end > 0.0f)
+                    ? std::clamp(rp->convertTo0to1(0.0f), 0.0f, 1.0f)
+                    : 0.5f;
+                const float probes[5] = {0.0f, rp->getDefaultValue(), 0.5f, zeroOrUnityNorm, 1.0f};
+
+                float stepTolNorm = 0.002f;
+                if (dynamic_cast<juce::AudioParameterBool*>(rp) != nullptr) {
+                    stepTolNorm = 0.01f;
+                } else if (auto* ch = dynamic_cast<juce::AudioParameterChoice*>(rp)) {
+                    stepTolNorm = 0.5f / static_cast<float>(std::max(1, ch->choices.size() - 1));
+                } else if (auto* ip = dynamic_cast<juce::AudioParameterInt*>(rp)) {
+                    const auto ir = ip->getRange();
+                    stepTolNorm = 1.001f / static_cast<float>(std::max(1, ir.getEnd() - ir.getStart()));
+                } else if (rng.interval > 0.0f && rng.skew == 1.0f) {
+                    const float steps = std::round((rng.end - rng.start) / rng.interval);
+                    if (steps >= 1.0f && steps <= 2500.0f)
+                        stepTolNorm = 1.001f / steps;
+                }
+
+                for (float probe : probes) {
+                    const float snappedPlain = rng.snapToLegalValue(rng.convertFrom0to1(std::clamp(probe, 0.0f, 1.0f)));
+                    const float snappedNorm = std::clamp(rng.convertTo0to1(snappedPlain), 0.0f, 1.0f);
+                    const juce::String txt = rp->getText(snappedNorm, 64);
+                    const float parsedNorm = MidiCcMapping::parseParameterTextToNormalized(*rp, txt);
+                    const float parsedSnapped = std::clamp(
+                        rng.convertTo0to1(rng.snapToLegalValue(rng.convertFrom0to1(parsedNorm))), 0.0f, 1.0f);
+                    if (!std::isfinite(parsedNorm) || std::abs(parsedSnapped - snappedNorm) > stepTolNorm + 1e-5f) {
+                        std::cerr << "  round-trip mismatch on " << rp->paramID
+                                  << " probe=" << snappedNorm << " txt='" << txt
+                                  << "' parsed=" << parsedSnapped << " tol=" << stepTolNorm << "\n";
+                        ++roundTripFailures;
+                    }
+                }
+            }
+            EXPECT_TRUE(roundTripFailures == 0, "Wave 3: 100% of openZeta parameters round-trip within 1 quantized step");
+
+            // Bare unitless musical inputs ("0", "-6", "+12", "50", "C", "440", "1")
+            EXPECT_TRUE(proc.midiCc().applyTextValue("eq_b1", "-6")
+                        && proc.midiCc().formattedValueFor("eq_b1") == "-6.0 dB",
+                        "Bare '-6' on eq_b1 sets -6.0 dB");
+            EXPECT_TRUE(proc.midiCc().applyTextValue("eq_b1", "0")
+                        && proc.midiCc().formattedValueFor("eq_b1") == "0.0 dB",
+                        "Bare '0' on eq_b1 sets 0.0 dB unity");
+            EXPECT_TRUE(proc.midiCc().applyTextValue("osc1_semi", "+12")
+                        && proc.midiCc().formattedValueFor("osc1_semi") == "+12 st",
+                        "Bare '+12' on osc1_semi sets +12 st");
+            EXPECT_TRUE(proc.midiCc().applyTextValue("osc1_pan", "0")
+                        && proc.midiCc().formattedValueFor("osc1_pan") == "C",
+                        "Bare '0' on osc1_pan sets Center ('C')");
+            EXPECT_TRUE(proc.midiCc().applyTextValue("osc1_pan", "C")
+                        && proc.midiCc().formattedValueFor("osc1_pan") == "C",
+                        "Bare 'C' on osc1_pan sets Center");
+            EXPECT_TRUE(proc.midiCc().applyTextValue("flt1_reso", "50")
+                        && proc.midiCc().formattedValueFor("flt1_reso") == "50%",
+                        "Bare '50' on flt1_reso sets 50%");
+            EXPECT_TRUE(proc.midiCc().applyTextValue("flt1_reso", "1")
+                        && proc.midiCc().formattedValueFor("flt1_reso") == "1%",
+                        "Bare '1' on flt1_reso sets 1% (never 100%)");
+            EXPECT_TRUE(proc.midiCc().applyTextValue("flt1_cutoff", "440")
+                        && std::abs(zeta::ZetaStereoFilter::cutoffNormToHz(
+                               proc.currentPatchSnapshot().filters[0].cutoff, 48000.0f) - 440.0f) < 2.0f,
+                        "Bare '440' on flt1_cutoff sets ~440 Hz within 1 quantized step");
+        }
+
+        // Wave 3.2: "Reset to Default" clears active MIDI CC override when host value already equals default
+        // AND openZeta DSP snapshot reflects MidiCcMapping overrides & resets!
+        if (auto* cutP = dynamic_cast<juce::RangedAudioParameter*>(proc.apvts().getParameter("flt1_cutoff"))) {
+            const float defNorm = cutP->getDefaultValue();
+            const float defPlain = cutP->convertFrom0to1(defNorm);
+            cutP->setValueNotifyingHost(defNorm);
+            proc.midiCc().assignCc("flt1_cutoff", 74);
+            proc.midiCc().applyCc(74, 12);
+            EXPECT_TRUE(std::abs(proc.currentPatchSnapshot().filters[0].cutoff - defPlain) > 0.15f,
+                        "MidiCcMapping CC 74 modulates openZeta DSP patch cutoff while host value stays at default");
+            const auto revBefore = proc.midiCc().revision();
+            proc.midiCc().resetParamToDefault("flt1_cutoff");
+            EXPECT_TRUE(std::abs(proc.currentPatchSnapshot().filters[0].cutoff - defPlain) < 0.005f
+                        && proc.midiCc().revision() != revBefore,
+                        "resetParamToDefault clears live CC override and restores DSP default even when host == default");
+            proc.midiCc().assignCc("flt1_cutoff", -1);
+        }
+
+        // Wave 3.3: Theme initialization sync (lines 103/191/1377) + Adversarial names + PatchBrowser 0-result & Esc clear
+        {
+            EXPECT_TRUE(proc.extendedSettings().theme == suite::UiTheme::DarkGraphite,
+                        "openZeta default ExtendedSettings::theme is DarkGraphite");
+            auto customSettings = proc.extendedSettings();
+            customSettings.theme = suite::UiTheme::HighContrast;
+            proc.applyExtendedSettings(customSettings);
+            std::unique_ptr<juce::AudioProcessorEditor> themedRaw(proc.createEditor());
+            auto* themedEd = dynamic_cast<zeta_plugin::OpenZetaEditor*>(themedRaw.get());
+            EXPECT_TRUE(themedEd != nullptr, "New OpenZetaEditor constructs with custom ExtendedSettings::theme");
+            if (themedEd != nullptr) {
+                const auto expectedBg = suite::ToolbarTheme::forTheme(
+                    suite::UiTheme::HighContrast, zeta_ui::ZetaPalette::amber).bg;
+                juce::Image probeImg(juce::Image::ARGB, 16, 16, true);
+                juce::Graphics gProbe(probeImg);
+                themedEd->toolbar().paint(gProbe);
+                EXPECT_TRUE(probeImg.getPixelAt(2, 2) == expectedBg,
+                            "OpenZetaEditor initializes SuiteToolbar from proc_.extendedSettings().theme");
+                themedEd->openSettingsDialog();
+                themedEd->closeSettingsDialog();
+            }
+            customSettings.theme = suite::UiTheme::DarkGraphite;
+            proc.applyExtendedSettings(customSettings);
+
+            proc.createUserBank(": * ? \" /");
+            const auto advBankId = proc.currentBankId();
+            EXPECT_TRUE(advBankId != "alan_m_bank_a", "Punctuation-only bank name sanitizes to valid .fxb file");
+            EXPECT_TRUE(proc.saveCurrentPatchToUserBank("   ", "Lead", false, advBankId)
+                        && proc.currentPatchName().trim().isNotEmpty(),
+                        "Whitespace-only patch save preserves non-empty patch name");
+            const juce::String advName = "Lead / Bass : * ? \"A>B\" 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_64CH";
+            EXPECT_TRUE(proc.saveCurrentPatchToUserBank(advName, "Lead", true, advBankId)
+                        && proc.currentPatchName().length() <= 23 && proc.currentPatchName().isNotEmpty(),
+                        "64-char punctuation-heavy patch name truncates cleanly to Zeta 23-char limit");
+            proc.deleteUserBank(advBankId);
+
+            if (ed != nullptr) {
+                ed->openPatchBrowser();
+                auto* pb = ed->patchBrowser();
+                EXPECT_TRUE(pb != nullptr && ed->isPatchBrowserOpen(), "PatchBrowser opens for search & Esc test");
+                if (pb != nullptr) {
+                    pb->setSearchText("__no_such_zeta_patch_xyz__");
+                    EXPECT_TRUE(pb->filteredPatches().empty(), "Adversarial search yields 0 patches cleanly");
+                    EXPECT_TRUE(pb->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)),
+                                "First Esc handled by PatchBrowserComponent");
+                    EXPECT_TRUE(ed->isPatchBrowserOpen() && pb->searchText().isEmpty() && pb->filteredPatches().size() >= 128,
+                                "First Esc clears search query and restores patch list without closing browser");
+                    EXPECT_TRUE(pb->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)) && !ed->isPatchBrowserOpen(),
+                                "Second Esc with empty search closes PatchBrowserComponent");
+                }
+            }
+        }
+
+        // Wave 3.4: Concurrent processBlock + MIDI/CC + Rapid 0.5x..2.0x Resize & Tab/Overlay Stress
+        if (ed != nullptr) {
+            std::atomic<bool> stopAudio{false};
+            std::atomic<bool> audioFinite{true};
+            std::thread audioThread([&]() {
+                juce::AudioBuffer<float> abuf(2, 128);
+                int step = 0;
+                while (!stopAudio.load(std::memory_order_relaxed)) {
+                    juce::MidiBuffer midi;
+                    if (step % 6 == 0)
+                        midi.addEvent(juce::MidiMessage::noteOn(1, 48 + (step % 24), static_cast<juce::uint8>(104)), 0);
+                    if (step % 6 == 3)
+                        midi.addEvent(juce::MidiMessage::noteOff(1, 48 + ((step - 3) % 24)), 64);
+                    midi.addEvent(juce::MidiMessage::controllerEvent(1, 1, (step * 9) & 127), 16);
+                    midi.addEvent(juce::MidiMessage::controllerEvent(1, 74, (step * 15) & 127), 32);
+                    abuf.clear();
+                    proc.processBlock(abuf, midi);
+                    if (!bufferIsFinite(abuf))
+                        audioFinite.store(false, std::memory_order_relaxed);
+                    ++step;
+                }
+            });
+
+            static constexpr float kScales[] = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 0.85f, 1.0f};
+            for (int iter = 0; iter < 3; ++iter) {
+                for (float sc : kScales) {
+                    ed->setZoomScale(sc);
+                    ed->setWorkstationTab(iter % 2);
+                    ed->setSelectedOsc(iter % 6);
+                    ed->setSelectedEg(iter % 8);
+                    ed->setSelectedLfo(iter % 8);
+                    ed->setKeyboardVisible((iter % 2) == 0);
+                    ed->openPatchBrowser();
+                    ed->refreshFromProcessorNow();
+                    ed->closePatchBrowser();
+                    ed->openSettingsDialog();
+                    ed->setSettingsTabIndex(iter % 4);
+                    ed->closeSettingsDialog();
+                }
+            }
+            stopAudio.store(true, std::memory_order_relaxed);
+            audioThread.join();
+            EXPECT_TRUE(audioFinite.load(), "Concurrent processBlock + MIDI/CC + rapid resize/tab/overlay stress produces 100% finite audio");
+        }
     }
 }
 

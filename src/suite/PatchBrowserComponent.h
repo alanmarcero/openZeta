@@ -98,7 +98,15 @@ public:
             filter_.searchText = searchBox_.getText();
             refreshFilteredList();
         };
-        searchBox_.onEscapeKey = [this]() { closeBrowser(); };
+        searchBox_.onEscapeKey = [this]() {
+            if (searchBox_.getText().isNotEmpty()) {
+                searchBox_.clear();
+                filter_.searchText.clear();
+                refreshFilteredList();
+                return;
+            }
+            closeBrowser();
+        };
         addAndMakeVisible(searchBox_);
 
         catBox_.setTitle("Category Filter");
@@ -437,6 +445,15 @@ public:
     bool autoAuditionEnabled() const noexcept { return auditionBtn_.getToggleState(); }
     juce::String selectedBankId() const { return filter_.bankId; }
 
+    void setSearchText(const juce::String &text)
+    {
+        searchBox_.setText(text, false);
+        filter_.searchText = text;
+        refreshFilteredList();
+    }
+
+    juce::String searchText() const { return searchBox_.getText(); }
+
     void focusSearchBox()
     {
         searchBox_.grabKeyboardFocus();
@@ -445,6 +462,12 @@ public:
     bool keyPressed(const juce::KeyPress &key) override
     {
         if (key == juce::KeyPress::escapeKey) {
+            if (searchBox_.getText().isNotEmpty()) {
+                searchBox_.clear();
+                filter_.searchText.clear();
+                refreshFilteredList();
+                return true;
+            }
             closeBrowser();
             return true;
         }

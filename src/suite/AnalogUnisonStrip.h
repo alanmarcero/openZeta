@@ -59,7 +59,12 @@ inline std::unique_ptr<juce::AudioProcessorParameterGroup> createAnalogUnisonPar
 
     auto pctFloatAttr = []() {
         return juce::AudioParameterFloatAttributes()
-            .withStringFromValueFunction([](float v, int) { return juce::String(juce::roundToInt(v)) + "%"; })
+            .withStringFromValueFunction([](float v, int) {
+                return (std::abs(v - std::round(v)) < 0.05f
+                            ? juce::String(juce::roundToInt(v))
+                            : juce::String(v, 1))
+                     + "%";
+            })
             .withValueFromStringFunction([](const juce::String &s) {
                 return std::clamp(s.trim().retainCharacters("0123456789.-+").getFloatValue(), 0.0f, 100.0f);
             });
@@ -142,6 +147,20 @@ struct AnalogUnisonParamRefs
         p.spread = (spread != nullptr) ? std::clamp(spread->load(std::memory_order_relaxed) * 0.01f, 0.0f, 1.0f) : 0.75f;
         p.body = (body != nullptr) ? std::clamp(body->load(std::memory_order_relaxed) * 0.01f, 0.0f, 1.0f) : 1.0f;
         p.vintage = (vintage != nullptr) ? std::clamp(vintage->load(std::memory_order_relaxed) * 0.01f, 0.0f, 1.0f) : 1.0f;
+        return p;
+    }
+
+    template <typename CcMap>
+    AnalogUnisonEnsemble::Params readWithCc(const CcMap &cc) const noexcept
+    {
+        AnalogUnisonEnsemble::Params p;
+        p.enabled = (on != nullptr) && (cc.valueFor(on) >= 0.5f);
+        p.model = (model != nullptr) ? std::clamp(static_cast<int>(std::lround(cc.valueFor(model))), 0, 2) : 1;
+        p.voices = (voices != nullptr) ? std::clamp(static_cast<int>(std::lround(cc.valueFor(voices))), 2, 12) : 4;
+        p.detuneCents = (detune != nullptr) ? std::clamp(cc.valueFor(detune), 0.0f, 50.0f) : 14.0f;
+        p.spread = (spread != nullptr) ? std::clamp(cc.valueFor(spread) * 0.01f, 0.0f, 1.0f) : 0.75f;
+        p.body = (body != nullptr) ? std::clamp(cc.valueFor(body) * 0.01f, 0.0f, 1.0f) : 1.0f;
+        p.vintage = (vintage != nullptr) ? std::clamp(cc.valueFor(vintage) * 0.01f, 0.0f, 1.0f) : 1.0f;
         return p;
     }
 };
@@ -497,6 +516,12 @@ public:
         }
         if (!e.mods.isLeftButtonDown())
             return;
+        if ((e.mods.isCommandDown() || e.mods.isCtrlDown()) && hit >= 2) {
+            static constexpr float kDefaults[3] = {4.0f, 14.0f, 75.0f};
+            setParamWithGesture(paramIdForItem(hit), kDefaults[hit - 2]);
+            syncFromProcessor();
+            return;
+        }
 
         if (hit == 0) {
             pressedItem_ = 0;

@@ -2,6 +2,7 @@
 #include "plugin/ZetaParams.h"
 #include "dsp/ZetaFilter.h"
 #include "dsp/ZetaMod.h"
+#include "suite/MidiCcMapping.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,14 +11,17 @@ namespace zeta_plugin {
 
 namespace {
 
-inline float loadOr(const std::atomic<float>* ptr, float fallback) noexcept {
-    return (ptr != nullptr) ? ptr->load(std::memory_order_relaxed) : fallback;
-}
-
-inline int loadIntOr(const std::atomic<float>* ptr, int lo, int hi, int fallback) noexcept {
+inline float loadOr(const std::atomic<float>* ptr, float fallback, const MidiCcMapping* cc = nullptr) noexcept {
     if (ptr == nullptr)
         return fallback;
-    return std::clamp(static_cast<int>(std::lround(ptr->load(std::memory_order_relaxed))), lo, hi);
+    return (cc != nullptr) ? cc->valueFor(ptr) : ptr->load(std::memory_order_relaxed);
+}
+
+inline int loadIntOr(const std::atomic<float>* ptr, int lo, int hi, int fallback, const MidiCcMapping* cc = nullptr) noexcept {
+    if (ptr == nullptr)
+        return fallback;
+    const float raw = (cc != nullptr) ? cc->valueFor(ptr) : ptr->load(std::memory_order_relaxed);
+    return std::clamp(static_cast<int>(std::lround(raw)), lo, hi);
 }
 
 void setParamPlain(juce::AudioProcessorValueTreeState& apvts,
@@ -50,19 +54,26 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
     auto pctAttr = [parseNum](float lo = 0.0f, float hi = 1.0f) {
         return juce::AudioParameterFloatAttributes()
             .withStringFromValueFunction([](float v, int) {
-                return juce::String(juce::roundToInt(v * 100.0f)) + "%";
+                const float pct = v * 100.0f;
+                return (std::abs(pct - std::round(pct)) < 0.05f
+                            ? juce::String(juce::roundToInt(pct))
+                            : juce::String(pct, 1))
+                     + "%";
             })
             .withValueFromStringFunction([parseNum, lo, hi](const juce::String& s) {
-                const float raw = parseNum(s);
-                const float val = (s.containsChar('%') || std::abs(raw) > hi) ? (raw * 0.01f) : raw;
-                return std::clamp(val, lo, hi);
+                return std::clamp(parseNum(s) * 0.01f, lo, hi);
             });
     };
     auto bipPctAttr = [parseNum](float lo = -1.0f, float hi = 1.0f) {
         return juce::AudioParameterFloatAttributes()
             .withStringFromValueFunction([](float v, int) {
-                const int pct = juce::roundToInt(v * 100.0f);
-                return (pct > 0 ? "+" : "") + juce::String(pct) + "%";
+                const float pct = (std::abs(v) < 0.0005f) ? 0.0f : (v * 100.0f);
+                const juce::String sign = (pct > 0.05f) ? "+" : "";
+                return sign
+                     + (std::abs(pct - std::round(pct)) < 0.05f
+                            ? juce::String(juce::roundToInt(pct))
+                            : juce::String(pct, 1))
+                     + "%";
             })
             .withValueFromStringFunction([parseNum, lo, hi](const juce::String& s) {
                 return std::clamp(parseNum(s) * 0.01f, lo, hi);
@@ -71,8 +82,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
     auto centeredShaperAttr = [parseNum]() {
         return juce::AudioParameterFloatAttributes()
             .withStringFromValueFunction([](float v, int) {
-                const int pct = juce::roundToInt((v - 0.5f) * 200.0f);
-                return (pct > 0 ? "+" : "") + juce::String(pct) + "%";
+                const float pct = (std::abs(v - 0.5f) < 0.0005f) ? 0.0f : ((v - 0.5f) * 200.0f);
+                const juce::String sign = (pct > 0.05f) ? "+" : "";
+                return sign
+                     + (std::abs(pct - std::round(pct)) < 0.05f
+                            ? juce::String(juce::roundToInt(pct))
+                            : juce::String(pct, 1))
+                     + "%";
             })
             .withValueFromStringFunction([parseNum](const juce::String& s) {
                 return std::clamp(0.5f + parseNum(s) / 200.0f, 0.0f, 1.0f);
@@ -81,9 +97,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
     auto panAttr = [parseNum]() {
         return juce::AudioParameterFloatAttributes()
             .withStringFromValueFunction([](float v, int) {
-                const int p = juce::roundToInt(v * 100.0f);
-                if (p == 0) return juce::String("C");
-                return (p < 0) ? (juce::String(-p) + "L") : (juce::String(p) + "R");
+                const float p = v * 100.0f;
+                if (std::abs(p) < 0.05f) return juce::String("C");
+                const float mag = std::abs(p);
+                const juce::String num = (std::abs(mag - std::round(mag)) < 0.05f)
+                    ? juce::String(juce::roundToInt(mag))
+                    : juce::String(mag, 1);
+                return num + (p < 0.0f ? "L" : "R");
             })
             .withValueFromStringFunction([parseNum](const juce::String& s) {
                 const auto up = s.trim().toUpperCase();
@@ -91,20 +111,21 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
                 const float mag = parseNum(up);
                 if (up.endsWithChar('L')) return std::clamp(-std::abs(mag) * 0.01f, -1.0f, 1.0f);
                 if (up.endsWithChar('R')) return std::clamp( std::abs(mag) * 0.01f, -1.0f, 1.0f);
-                const float val = (std::abs(mag) > 1.0f) ? (mag * 0.01f) : mag;
-                return std::clamp(val, -1.0f, 1.0f);
+                return std::clamp(mag * 0.01f, -1.0f, 1.0f);
             });
     };
     auto timeAttr = [parseNum](float minSec, float maxSec, bool offAtZero = false) {
         return juce::AudioParameterFloatAttributes()
             .withStringFromValueFunction([minSec, maxSec, offAtZero](float v, int) {
-                if (offAtZero && v <= 0.002f)
+                if (offAtZero && v <= 0.0005f)
                     return juce::String("Off");
                 const float sec = zeta::ZetaEnvelope::normToSeconds(v, minSec, maxSec);
+                if (sec < 0.001f)
+                    return juce::String(sec * 1000.0f, 3) + " ms";
                 if (sec < 0.1f)
-                    return juce::String(sec * 1000.0f, 1) + " ms";
+                    return juce::String(sec * 1000.0f, 2) + " ms";
                 if (sec < 1.0f)
-                    return juce::String(juce::roundToInt(sec * 1000.0f)) + " ms";
+                    return juce::String(sec * 1000.0f, 1) + " ms";
                 return juce::String(sec, 2) + " s";
             })
             .withValueFromStringFunction([parseNum, minSec, maxSec, offAtZero](const juce::String& s) {
@@ -252,8 +273,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
             juce::NormalisableRange<float>(-1.0f, 1.0f, 0.005f), op.fine,
             juce::AudioParameterFloatAttributes()
                 .withStringFromValueFunction([](float v, int) {
-                    const int ct = juce::roundToInt(v * 100.0f);
-                    return (ct > 0 ? "+" : "") + juce::String(ct) + " ct";
+                    const float ct = (std::abs(v) < 0.001f) ? 0.0f : (v * 100.0f);
+                    const juce::String sign = (ct > 0.05f) ? "+" : "";
+                    return sign
+                         + (std::abs(ct - std::round(ct)) < 0.05f
+                                ? juce::String(juce::roundToInt(ct))
+                                : juce::String(ct, 1))
+                         + " ct";
                 })
                 .withValueFromStringFunction([parseNum](const juce::String& s) {
                     return std::clamp(parseNum(s) * 0.01f, -1.0f, 1.0f);
@@ -262,7 +288,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
             juce::ParameterID{oscParamId(o, "phase"), 1}, pfx + "Phase / Multi Detune",
             juce::NormalisableRange<float>(0.0f, 1.0f, 0.005f), op.phase,
             juce::AudioParameterFloatAttributes()
-                .withStringFromValueFunction([](float v, int) { return juce::String(juce::roundToInt(v * 360.0f)) + " deg"; })
+                .withStringFromValueFunction([](float v, int) {
+                    const float deg = v * 360.0f;
+                    return (std::abs(deg - std::round(deg)) < 0.05f
+                                ? juce::String(juce::roundToInt(deg))
+                                : juce::String(deg, 1))
+                         + " deg";
+                })
                 .withValueFromStringFunction([parseNum](const juce::String& s) {
                     const float raw = parseNum(s);
                     if (s.containsChar('%')) return std::clamp(raw * 0.01f, 0.0f, 1.0f);
@@ -273,11 +305,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
             juce::NormalisableRange<float>(0.0f, 1.0f, 0.005f), op.bus,
             juce::AudioParameterFloatAttributes()
                 .withStringFromValueFunction([](float v, int) {
-                    const int p = juce::roundToInt(v * 100.0f);
-                    if (p <= 1) return juce::String("F1");
-                    if (p >= 99) return juce::String("F2");
-                    if (std::abs(p - 50) <= 1) return juce::String("50/50");
-                    return (p < 50) ? ("F1 " + juce::String(100 - p)) : ("F2 " + juce::String(p));
+                    const float p = v * 100.0f;
+                    if (p <= 0.05f) return juce::String("F1");
+                    if (p >= 99.95f) return juce::String("F2");
+                    if (std::abs(p - 50.0f) < 0.05f) return juce::String("50/50");
+                    const float amt = (p < 50.0f) ? (100.0f - p) : p;
+                    const juce::String num = (std::abs(amt - std::round(amt)) < 0.05f)
+                        ? juce::String(juce::roundToInt(amt))
+                        : juce::String(amt, 1);
+                    return (p < 50.0f ? "F1 " : "F2 ") + num;
                 })
                 .withValueFromStringFunction([parseNum](const juce::String& s) {
                     const auto up = s.trim().toUpperCase();
@@ -286,8 +322,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
                     if (up == "50/50") return 0.5f;
                     if (up.startsWith("F1")) return std::clamp(1.0f - parseNum(up.substring(2)) * 0.01f, 0.0f, 1.0f);
                     if (up.startsWith("F2")) return std::clamp(parseNum(up.substring(2)) * 0.01f, 0.0f, 1.0f);
-                    const float raw = parseNum(up);
-                    return std::clamp((up.containsChar('%') || raw > 1.0f) ? (raw * 0.01f) : raw, 0.0f, 1.0f);
+                    return std::clamp(parseNum(up) * 0.01f, 0.0f, 1.0f);
                 })));
         grpOsc->addChild(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID{oscParamId(o, "pan"), 1}, pfx + "Pan",
@@ -325,7 +360,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
                     const float hz = zeta::ZetaStereoFilter::cutoffNormToHz(v, 48000.0f);
                     if (hz >= 1000.0f)
                         return juce::String(hz * 0.001f, 2) + " kHz";
-                    return juce::String(juce::roundToInt(hz)) + " Hz";
+                    return (std::abs(hz - std::round(hz)) < 0.05f
+                                ? juce::String(juce::roundToInt(hz))
+                                : juce::String(hz, 1))
+                         + " Hz";
                 })
                 .withValueFromStringFunction([parseNum](const juce::String& s) {
                     const auto low = s.trim().toLowerCase();
@@ -345,8 +383,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
             juce::NormalisableRange<float>(-1.0f, 1.0f, 0.005f), fp.separation,
             juce::AudioParameterFloatAttributes()
                 .withStringFromValueFunction([](float v, int) {
-                    const float oct = (std::abs(v) < 0.005f) ? 0.0f : (v * 2.0f);
-                    return (oct > 0.005f ? "+" : "") + juce::String(oct, 2) + " Oct";
+                    const float oct = (std::abs(v) < 0.001f) ? 0.0f : (v * 2.0f);
+                    return (oct > 0.001f ? "+" : "") + juce::String(oct, 2) + " Oct";
                 })
                 .withValueFromStringFunction([parseNum](const juce::String& s) {
                     const float raw = parseNum(s);
@@ -434,7 +472,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
             juce::AudioParameterFloatAttributes()
                 .withStringFromValueFunction([](float v, int) {
                     const float hz = zeta::ZetaLfo::speedNormToHz(v);
-                    return juce::String(hz, hz < 10.0f ? 2 : 1) + " Hz";
+                    return juce::String(hz, hz < 1.0f ? 3 : (hz < 10.0f ? 2 : 1)) + " Hz";
                 })
                 .withValueFromStringFunction([parseNum](const juce::String& s) {
                     if (s.containsChar('%'))
@@ -461,9 +499,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
             juce::NormalisableRange<float>(0.0f, 1.0f, 0.005f), lp.phase,
             juce::AudioParameterFloatAttributes()
                 .withStringFromValueFunction([](float v, int) {
-                    if (std::abs(v - 0.5f) <= 0.01f)
+                    if (std::abs(v - 0.5f) < 0.002f)
                         return juce::String("Free");
-                    return juce::String(juce::roundToInt(v * 360.0f)) + " deg";
+                    const float deg = v * 360.0f;
+                    return (std::abs(deg - std::round(deg)) < 0.05f
+                                ? juce::String(juce::roundToInt(deg))
+                                : juce::String(deg, 1))
+                         + " deg";
                 })
                 .withValueFromStringFunction([parseNum](const juce::String& s) {
                     const auto low = s.trim().toLowerCase();
@@ -535,7 +577,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
         juce::AudioParameterFloatAttributes()
             .withStringFromValueFunction([](float v, int) {
                 const float hz = 0.08f + 5.8f * v * v;
-                return juce::String(hz, 2) + " Hz";
+                if (v > 0.001f && hz < 0.10f)
+                    return juce::String(hz, 4) + " Hz";
+                return juce::String(hz, hz < 1.0f ? 3 : 2) + " Hz";
             })
             .withValueFromStringFunction([parseNum](const juce::String& s) {
                 if (s.containsChar('%')) return std::clamp(parseNum(s) * 0.01f, 0.0f, 1.0f);
@@ -576,7 +620,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout() {
         juce::AudioParameterFloatAttributes()
             .withStringFromValueFunction([](float v, int) {
                 const float r = 1.5f + 10.5f * v;
-                return juce::String(r, 1) + ":1";
+                return (std::abs(r * 10.0f - std::round(r * 10.0f)) < 0.05f
+                            ? juce::String(r, 1)
+                            : juce::String(r, 2))
+                     + ":1";
             })
             .withValueFromStringFunction([parseNum](const juce::String& s) {
                 if (s.containsChar('%')) return std::clamp(parseNum(s) * 0.01f, 0.0f, 1.0f);
@@ -792,139 +839,142 @@ void RawParamTable::bind(juce::AudioProcessorValueTreeState& apvts) noexcept {
         macros[static_cast<size_t>(m)] = apvts.getRawParameterValue(macroParamId(m));
 }
 
-void RawParamTable::applyToPatch(zeta::ZetaPatch& p) const noexcept {
-    p.polyMode      = loadIntOr(polyMode, 0, 2, p.polyMode);
-    p.maxVoices     = loadIntOr(maxVoices, 1, zeta::kMaxPolyVoices, p.maxVoices);
-    p.glideTime     = loadOr(glideTime, p.glideTime);
-    p.bendUp        = loadIntOr(bendUp, 0, 24, p.bendUp);
-    p.bendDown      = loadIntOr(bendDown, 0, 24, p.bendDown);
-    p.xyX           = loadOr(xyX, p.xyX);
-    p.xyY           = loadOr(xyY, p.xyY);
-    p.mainLevel     = loadOr(mainLevel, p.mainLevel);
-    p.filterRouting = loadIntOr(fltRouting, 0, 1, p.filterRouting);
+void RawParamTable::applyToPatch(zeta::ZetaPatch& p, const MidiCcMapping* cc) const noexcept {
+    auto rd  = [cc](const std::atomic<float>* ptr, float fb) noexcept { return loadOr(ptr, fb, cc); };
+    auto rdi = [cc](const std::atomic<float>* ptr, int lo, int hi, int fb) noexcept { return loadIntOr(ptr, lo, hi, fb, cc); };
 
-    p.arp.enabled = loadOr(arpOn, p.arp.enabled ? 1.0f : 0.0f) >= 0.5f;
-    p.arp.mode    = loadIntOr(arpMode, 0, 4, p.arp.mode);
-    p.arp.octaves = loadIntOr(arpOctaves, 1, 4, p.arp.octaves);
-    p.arp.sync    = loadIntOr(arpSync, 0, 7, p.arp.sync);
-    p.arp.gate    = loadOr(arpGate, p.arp.gate);
-    p.arp.swing   = loadOr(arpSwing, p.arp.swing);
+    p.polyMode      = rdi(polyMode, 0, 2, p.polyMode);
+    p.maxVoices     = rdi(maxVoices, 1, zeta::kMaxPolyVoices, p.maxVoices);
+    p.glideTime     = rd(glideTime, p.glideTime);
+    p.bendUp        = rdi(bendUp, 0, 24, p.bendUp);
+    p.bendDown      = rdi(bendDown, 0, 24, p.bendDown);
+    p.xyX           = rd(xyX, p.xyX);
+    p.xyY           = rd(xyY, p.xyY);
+    p.mainLevel     = rd(mainLevel, p.mainLevel);
+    p.filterRouting = rdi(fltRouting, 0, 1, p.filterRouting);
+
+    p.arp.enabled = rd(arpOn, p.arp.enabled ? 1.0f : 0.0f) >= 0.5f;
+    p.arp.mode    = rdi(arpMode, 0, 4, p.arp.mode);
+    p.arp.octaves = rdi(arpOctaves, 1, 4, p.arp.octaves);
+    p.arp.sync    = rdi(arpSync, 0, 7, p.arp.sync);
+    p.arp.gate    = rd(arpGate, p.arp.gate);
+    p.arp.swing   = rd(arpSwing, p.arp.swing);
 
     for (int o = 0; o < zeta::kNumOscs; ++o) {
         const auto& r = oscs[static_cast<size_t>(o)];
         auto& dst = p.oscs[static_cast<size_t>(o)];
-        dst.wave      = loadIntOr(r.wave, 0, zeta::kTotalWaveforms - 1, dst.wave);
-        dst.mode      = loadIntOr(r.mode, 0, 7, dst.mode);
-        dst.group     = loadIntOr(r.group, 0, 4, dst.group);
-        dst.octave    = loadIntOr(r.oct, -5, 5, dst.octave);
-        dst.transpose = loadIntOr(r.semi, -12, 12, dst.transpose);
-        dst.fine      = loadOr(r.fine, dst.fine);
-        dst.phase     = loadOr(r.phase, dst.phase);
-        dst.bus       = loadOr(r.bus, dst.bus);
-        dst.pan       = loadOr(r.pan, dst.pan);
-        dst.level     = loadOr(r.level, dst.level);
+        dst.wave      = rdi(r.wave, 0, zeta::kTotalWaveforms - 1, dst.wave);
+        dst.mode      = rdi(r.mode, 0, 7, dst.mode);
+        dst.group     = rdi(r.group, 0, 4, dst.group);
+        dst.octave    = rdi(r.oct, -5, 5, dst.octave);
+        dst.transpose = rdi(r.semi, -12, 12, dst.transpose);
+        dst.fine      = rd(r.fine, dst.fine);
+        dst.phase     = rd(r.phase, dst.phase);
+        dst.bus       = rd(r.bus, dst.bus);
+        dst.pan       = rd(r.pan, dst.pan);
+        dst.level     = rd(r.level, dst.level);
         for (int s = 0; s < zeta::kNumShapers; ++s)
-            dst.shapers[static_cast<size_t>(s)] = loadOr(r.shapers[static_cast<size_t>(s)], dst.shapers[static_cast<size_t>(s)]);
+            dst.shapers[static_cast<size_t>(s)] = rd(r.shapers[static_cast<size_t>(s)], dst.shapers[static_cast<size_t>(s)]);
     }
 
     for (int f = 0; f < zeta::kNumFilters; ++f) {
         const auto& r = filters[static_cast<size_t>(f)];
         auto& dst = p.filters[static_cast<size_t>(f)];
-        dst.type       = loadIntOr(r.type, 0, 10, dst.type);
-        dst.cutoff     = loadOr(r.cutoff, dst.cutoff);
-        dst.reso       = loadOr(r.reso, dst.reso);
-        dst.separation = loadOr(r.sep, dst.separation);
-        dst.pan        = loadOr(r.pan, dst.pan);
-        dst.level      = loadOr(r.level, dst.level);
-        dst.limiter    = loadOr(r.limiter, dst.limiter);
+        dst.type       = rdi(r.type, 0, 10, dst.type);
+        dst.cutoff     = rd(r.cutoff, dst.cutoff);
+        dst.reso       = rd(r.reso, dst.reso);
+        dst.separation = rd(r.sep, dst.separation);
+        dst.pan        = rd(r.pan, dst.pan);
+        dst.level      = rd(r.level, dst.level);
+        dst.limiter    = rd(r.limiter, dst.limiter);
     }
 
     for (int e = 0; e < zeta::kNumEgs; ++e) {
         const auto& r = egs[static_cast<size_t>(e)];
         auto& dst = p.egs[static_cast<size_t>(e)];
-        dst.delay      = loadOr(r.delay, dst.delay);
-        dst.attack     = loadOr(r.attack, dst.attack);
-        dst.slopeTime  = loadOr(r.slopeTime, dst.slopeTime);
-        dst.slopeLevel = loadOr(r.slopeLevel, dst.slopeLevel);
-        dst.decay      = loadOr(r.decay, dst.decay);
-        dst.sustain    = loadOr(r.sustain, dst.sustain);
-        dst.release    = loadOr(r.release, dst.release);
-        dst.amount     = loadOr(r.amount, dst.amount);
-        dst.curve      = loadIntOr(r.curve, 0, 2, dst.curve);
+        dst.delay      = rd(r.delay, dst.delay);
+        dst.attack     = rd(r.attack, dst.attack);
+        dst.slopeTime  = rd(r.slopeTime, dst.slopeTime);
+        dst.slopeLevel = rd(r.slopeLevel, dst.slopeLevel);
+        dst.decay      = rd(r.decay, dst.decay);
+        dst.sustain    = rd(r.sustain, dst.sustain);
+        dst.release    = rd(r.release, dst.release);
+        dst.amount     = rd(r.amount, dst.amount);
+        dst.curve      = rdi(r.curve, 0, 2, dst.curve);
     }
 
     for (int l = 0; l < zeta::kNumLfos; ++l) {
         const auto& r = lfos[static_cast<size_t>(l)];
         auto& dst = p.lfos[static_cast<size_t>(l)];
-        dst.wave1   = loadIntOr(r.wave1, 0, zeta::kNumFactoryWaves - 1, dst.wave1);
-        dst.wave2   = loadIntOr(r.wave2, 0, zeta::kNumFactoryWaves - 1, dst.wave2);
-        dst.morph   = loadOr(r.morph, dst.morph);
-        dst.combine = loadIntOr(r.combine, 0, 8, dst.combine);
-        dst.speed   = loadOr(r.speed, dst.speed);
-        dst.sync    = loadIntOr(r.sync, 0, 24, dst.sync);
-        dst.phase   = loadOr(r.phase, dst.phase);
-        dst.delay   = loadOr(r.delay, dst.delay);
-        dst.fadeIn  = loadOr(r.fade, dst.fadeIn);
+        dst.wave1   = rdi(r.wave1, 0, zeta::kNumFactoryWaves - 1, dst.wave1);
+        dst.wave2   = rdi(r.wave2, 0, zeta::kNumFactoryWaves - 1, dst.wave2);
+        dst.morph   = rd(r.morph, dst.morph);
+        dst.combine = rdi(r.combine, 0, 8, dst.combine);
+        dst.speed   = rd(r.speed, dst.speed);
+        dst.sync    = rdi(r.sync, 0, 24, dst.sync);
+        dst.phase   = rd(r.phase, dst.phase);
+        dst.delay   = rd(r.delay, dst.delay);
+        dst.fadeIn  = rd(r.fade, dst.fadeIn);
     }
 
     for (int row = 0; row < zeta::kNumModRows; ++row) {
         const auto& r = modRows[static_cast<size_t>(row)];
         auto& dst = p.modRows[static_cast<size_t>(row)];
-        dst.source      = loadIntOr(r.src, 0, 34, dst.source);
-        dst.minRange    = loadOr(r.minRange, dst.minRange);
-        dst.amount      = loadOr(r.amount, dst.amount);
-        dst.curve       = loadIntOr(r.curve, 0, 15, dst.curve);
-        dst.control     = loadIntOr(r.ctrl, 0, 20, dst.control);
-        dst.destination = loadIntOr(r.dst, 0, 86, dst.destination);
+        dst.source      = rdi(r.src, 0, 34, dst.source);
+        dst.minRange    = rd(r.minRange, dst.minRange);
+        dst.amount      = rd(r.amount, dst.amount);
+        dst.curve       = rdi(r.curve, 0, 15, dst.curve);
+        dst.control     = rdi(r.ctrl, 0, 20, dst.control);
+        dst.destination = rdi(r.dst, 0, 86, dst.destination);
         dst.enabled     = (dst.source != 0 && dst.destination != 0);
     }
 
-    p.fx.distMode  = loadIntOr(distMode, 0, 6, p.fx.distMode);
-    p.fx.distDrive = loadOr(distDrive, p.fx.distDrive);
-    p.fx.distTone  = loadOr(distTone, p.fx.distTone);
-    p.fx.distLevel = loadOr(distLevel, p.fx.distLevel);
+    p.fx.distMode  = rdi(distMode, 0, 6, p.fx.distMode);
+    p.fx.distDrive = rd(distDrive, p.fx.distDrive);
+    p.fx.distTone  = rd(distTone, p.fx.distTone);
+    p.fx.distLevel = rd(distLevel, p.fx.distLevel);
 
-    p.fx.modMode     = loadIntOr(modMode, 0, 5, p.fx.modMode);
-    p.fx.modRate     = loadOr(modRate, p.fx.modRate);
-    p.fx.modDepth    = loadOr(modDepth, p.fx.modDepth);
-    p.fx.modFeedback = loadOr(modFbk, p.fx.modFeedback);
-    p.fx.modTone     = loadOr(modTone, p.fx.modTone);
-    p.fx.modMix      = loadOr(modMix, p.fx.modMix);
+    p.fx.modMode     = rdi(modMode, 0, 5, p.fx.modMode);
+    p.fx.modRate     = rd(modRate, p.fx.modRate);
+    p.fx.modDepth    = rd(modDepth, p.fx.modDepth);
+    p.fx.modFeedback = rd(modFbk, p.fx.modFeedback);
+    p.fx.modTone     = rd(modTone, p.fx.modTone);
+    p.fx.modMix      = rd(modMix, p.fx.modMix);
 
-    p.fx.compMode      = loadIntOr(compMode, 0, 3, p.fx.compMode);
-    p.fx.compThreshold = loadOr(compThresh, p.fx.compThreshold);
-    p.fx.compRatio     = loadOr(compRatio, p.fx.compRatio);
-    p.fx.compGain      = loadOr(compGain, p.fx.compGain);
+    p.fx.compMode      = rdi(compMode, 0, 3, p.fx.compMode);
+    p.fx.compThreshold = rd(compThresh, p.fx.compThreshold);
+    p.fx.compRatio     = rd(compRatio, p.fx.compRatio);
+    p.fx.compGain      = rd(compGain, p.fx.compGain);
 
-    p.fx.delayMode     = loadIntOr(dlyMode, 0, 4, p.fx.delayMode);
-    p.fx.delaySyncL    = loadIntOr(dlySyncL, 0, 15, p.fx.delaySyncL);
-    p.fx.delaySyncR    = loadIntOr(dlySyncR, 0, 15, p.fx.delaySyncR);
-    p.fx.delayFeedback = loadOr(dlyFbk, p.fx.delayFeedback);
-    p.fx.delayLowCut   = loadOr(dlyLoCut, p.fx.delayLowCut);
-    p.fx.delayHighCut  = loadOr(dlyHiCut, p.fx.delayHighCut);
-    p.fx.delayMix      = loadOr(dlyMix, p.fx.delayMix);
+    p.fx.delayMode     = rdi(dlyMode, 0, 4, p.fx.delayMode);
+    p.fx.delaySyncL    = rdi(dlySyncL, 0, 15, p.fx.delaySyncL);
+    p.fx.delaySyncR    = rdi(dlySyncR, 0, 15, p.fx.delaySyncR);
+    p.fx.delayFeedback = rd(dlyFbk, p.fx.delayFeedback);
+    p.fx.delayLowCut   = rd(dlyLoCut, p.fx.delayLowCut);
+    p.fx.delayHighCut  = rd(dlyHiCut, p.fx.delayHighCut);
+    p.fx.delayMix      = rd(dlyMix, p.fx.delayMix);
 
-    p.fx.revMode    = loadIntOr(revMode, 0, 4, p.fx.revMode);
-    p.fx.revSize    = loadOr(revSize, p.fx.revSize);
-    p.fx.revDamp    = loadOr(revDamp, p.fx.revDamp);
-    p.fx.revLowCut  = loadOr(revLoCut, p.fx.revLowCut);
-    p.fx.revHighCut = loadOr(revHiCut, p.fx.revHighCut);
-    p.fx.revMix     = loadOr(revMix, p.fx.revMix);
+    p.fx.revMode    = rdi(revMode, 0, 4, p.fx.revMode);
+    p.fx.revSize    = rd(revSize, p.fx.revSize);
+    p.fx.revDamp    = rd(revDamp, p.fx.revDamp);
+    p.fx.revLowCut  = rd(revLoCut, p.fx.revLowCut);
+    p.fx.revHighCut = rd(revHiCut, p.fx.revHighCut);
+    p.fx.revMix     = rd(revMix, p.fx.revMix);
 
-    p.fx.eqMode = loadIntOr(eqMode, 0, 12, p.fx.eqMode);
+    p.fx.eqMode = rdi(eqMode, 0, 12, p.fx.eqMode);
     for (int b = 0; b < zeta::kNumEqBands; ++b)
-        p.fx.eqBands[static_cast<size_t>(b)] = loadOr(eqBands[static_cast<size_t>(b)], p.fx.eqBands[static_cast<size_t>(b)]);
-    p.fx.cabSim = loadIntOr(cabSim, 0, zeta::kNumCabCurves - 1, p.fx.cabSim);
+        p.fx.eqBands[static_cast<size_t>(b)] = rd(eqBands[static_cast<size_t>(b)], p.fx.eqBands[static_cast<size_t>(b)]);
+    p.fx.cabSim = rdi(cabSim, 0, zeta::kNumCabCurves - 1, p.fx.cabSim);
 
     // 8 Performance Macros (additive offsets when non-zero; 0.0 preserves exact patch state)
-    const float mCut   = std::clamp(loadOr(macros[0], 0.0f), 0.0f, 1.0f);
-    const float mRes   = std::clamp(loadOr(macros[1], 0.0f), 0.0f, 1.0f);
-    const float mSep   = std::clamp(loadOr(macros[2], 0.0f), 0.0f, 1.0f);
-    const float mShape = std::clamp(loadOr(macros[3], 0.0f), 0.0f, 1.0f);
-    const float mMulti = std::clamp(loadOr(macros[4], 0.0f), 0.0f, 1.0f);
-    const float mMod   = std::clamp(loadOr(macros[5], 0.0f), 0.0f, 1.0f);
-    const float mDly   = std::clamp(loadOr(macros[6], 0.0f), 0.0f, 1.0f);
-    const float mRev   = std::clamp(loadOr(macros[7], 0.0f), 0.0f, 1.0f);
+    const float mCut   = std::clamp(rd(macros[0], 0.0f), 0.0f, 1.0f);
+    const float mRes   = std::clamp(rd(macros[1], 0.0f), 0.0f, 1.0f);
+    const float mSep   = std::clamp(rd(macros[2], 0.0f), 0.0f, 1.0f);
+    const float mShape = std::clamp(rd(macros[3], 0.0f), 0.0f, 1.0f);
+    const float mMulti = std::clamp(rd(macros[4], 0.0f), 0.0f, 1.0f);
+    const float mMod   = std::clamp(rd(macros[5], 0.0f), 0.0f, 1.0f);
+    const float mDly   = std::clamp(rd(macros[6], 0.0f), 0.0f, 1.0f);
+    const float mRev   = std::clamp(rd(macros[7], 0.0f), 0.0f, 1.0f);
 
     if (mCut > 0.0005f) {
         for (auto& f : p.filters)

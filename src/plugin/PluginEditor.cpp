@@ -100,7 +100,7 @@ OpenZetaEditor::OpenZetaEditor(OpenZetaProcessor& processor)
     perfDeck_ = std::make_unique<zeta_ui::ZetaPerformanceDeck>(proc_);
     stage_.addAndMakeVisible(*perfDeck_);
 
-    hoverBar_.setTheme(suite::ToolbarTheme::forTheme(suite::UiTheme::DarkGraphite, ZetaPalette::amber));
+    hoverBar_.setTheme(suite::ToolbarTheme::forTheme(proc_.extendedSettings().theme, ZetaPalette::amber));
     hoverBar_.clearInfo();
     stage_.addAndMakeVisible(hoverBar_);
 
@@ -188,7 +188,7 @@ void OpenZetaEditor::buildToolbarAndHeader() {
     cb.onRenderMidi = [this]() { return proc_.renderPreviewMidiClip(); };
 
     toolbar_ = std::make_unique<suite::SuiteToolbar>(std::move(cb), true, true, true);
-    toolbar_->setTheme(suite::ToolbarTheme::forTheme(suite::UiTheme::DarkGraphite, ZetaPalette::amber));
+    toolbar_->setTheme(suite::ToolbarTheme::forTheme(proc_.extendedSettings().theme, ZetaPalette::amber));
     stage_.addAndMakeVisible(*toolbar_);
 
     auto menuCb = [this](const juce::String& id, juce::Component& c) { showParamContextMenu(id, c); };
@@ -1374,7 +1374,7 @@ void OpenZetaEditor::openSettingsDialog() {
 
         settingsDialog_ = std::make_unique<suite::ExtendedSettingsDialog>(
             proc_.extendedSettings(), &proc_.midiCc(), &proc_.mtsClient(), hwInfo, std::move(cb), "openZeta", caps);
-        settingsDialog_->setTheme(suite::ToolbarTheme::forTheme(suite::UiTheme::DarkGraphite, ZetaPalette::amber));
+        settingsDialog_->setTheme(suite::ToolbarTheme::forTheme(proc_.extendedSettings().theme, ZetaPalette::amber));
         stage_.addAndMakeVisible(*settingsDialog_);
         layoutLogicalStage();
     }

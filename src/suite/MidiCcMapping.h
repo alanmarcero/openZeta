@@ -42,7 +42,7 @@ public:
             auto *raw = state.getRawParameterValue(ranged->paramID);
             if (raw == nullptr)
                 continue;
-            auto entry = std::make_unique<Entry>(*ranged, *raw);
+            auto entry = std::make_unique<Entry>(*ranged, *raw, revision_);
             byId_.emplace(ranged->paramID, entry.get());
             byRaw_.emplace(raw, entry.get());
             entries_.push_back(std::move(entry));
@@ -573,6 +573,14 @@ public:
                 if (choice->choices[i].trim().equalsIgnoreCase(txt))
                     return static_cast<float>(i) / static_cast<float>(num - 1);
             }
+            const auto normToken = txt.trimCharactersAtStart("+").toLowerCase();
+            for (int i = 0; i < num; ++i) {
+                const auto lead = choice->choices[i].trim().upToFirstOccurrenceOf(" ", false, false);
+                if (lead.equalsIgnoreCase(txt)
+                    || (normToken.isNotEmpty() && lead.trimCharactersAtStart("+").equalsIgnoreCase(normToken))) {
+                    return static_cast<float>(i) / static_cast<float>(num - 1);
+                }
+            }
             if (txt.length() >= 2) {
                 const auto low = txt.toLowerCase();
                 for (int i = 0; i < num; ++i) {
@@ -772,8 +780,8 @@ private:
 public:
     struct Entry final : juce::AudioProcessorParameter::Listener
     {
-        Entry(juce::RangedAudioParameter &param, const std::atomic<float> &host)
-            : parameter(param), raw(host)
+        Entry(juce::RangedAudioParameter &param, const std::atomic<float> &host, std::atomic<std::uint32_t> &rev)
+            : parameter(param), raw(host), revision(rev)
         {
             parameter.addListener(this);
         }
@@ -789,8 +797,15 @@ public:
         void clearOverride() noexcept
         {
             auto previous = binding.load();
-            while (std::isfinite(previous.value)
-                   && !binding.compare_exchange_weak(previous, {previous.cc, kUnsetValue})) {}
+            bool cleared = false;
+            while (std::isfinite(previous.value)) {
+                if (binding.compare_exchange_weak(previous, {previous.cc, kUnsetValue})) {
+                    cleared = true;
+                    break;
+                }
+            }
+            if (cleared)
+                revision.fetch_add(1, std::memory_order_relaxed);
         }
 
         float effectiveValue() const noexcept
@@ -801,6 +816,7 @@ public:
 
         juce::RangedAudioParameter &parameter;
         const std::atomic<float> &raw;
+        std::atomic<std::uint32_t> &revision;
         std::atomic<Binding> binding{Binding{}};
         std::atomic<CcRange> range{CcRange{}};
         std::atomic<bool> locked{false};
@@ -814,6 +830,7 @@ private:
         entry.parameter.beginChangeGesture();
         entry.parameter.setValueNotifyingHost(std::clamp(norm01, 0.0f, 1.0f));
         entry.parameter.endChangeGesture();
+        revision_.fetch_add(1, std::memory_order_relaxed);
     }
 
     Entry *find(juce::StringRef id) const noexcept

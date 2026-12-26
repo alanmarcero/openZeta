@@ -36,6 +36,7 @@ OpenZetaProcessor::OpenZetaProcessor(const ProcessorOptions& opts)
     }
 
     patchManager_.setDatabaseFile(appDataDir().getChildFile("patch-db.json"));
+    settings_.theme = suite::UiTheme::DarkGraphite;
     const auto settingsFile = appDataDir().getChildFile("settings.xml");
     if (settingsFile.existsAsFile())
         settings_.loadDefaults("openZeta", settingsFile);
@@ -310,9 +311,9 @@ void OpenZetaProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     limiter_.prepare(sampleRate_);
 
     zeta::ZetaPatch p = basePatch_;
-    rawParams_.applyToPatch(p);
+    rawParams_.applyToPatch(p, &midiCc_);
     engine_.setPatch(p);
-    engine_.setUnisonParams(unisonRefs_.read());
+    engine_.setUnisonParams(unisonRefs_.readWithCc(midiCc_));
     setLatencySamples(limiter_.latencySamples());
 }
 
@@ -363,7 +364,7 @@ void OpenZetaProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     // Sync lock-free APVTS parameter state into ZetaEngine
     zeta::ZetaPatch curPatch = engine_.patch();
     std::strncpy(curPatch.name, basePatch_.name, sizeof(curPatch.name) - 1);
-    rawParams_.applyToPatch(curPatch);
+    rawParams_.applyToPatch(curPatch, &midiCc_);
     if (rts.pitchBendRangeOverride > 0) {
         curPatch.bendUp = rts.pitchBendRangeOverride;
         curPatch.bendDown = rts.pitchBendRangeOverride;
@@ -371,7 +372,7 @@ void OpenZetaProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     if (rts.polyphonyLimit > 0)
         curPatch.maxVoices = std::clamp(rts.polyphonyLimit, 1, zeta::kMaxPolyVoices);
     engine_.setPatch(curPatch);
-    engine_.setUnisonParams(unisonRefs_.read());
+    engine_.setUnisonParams(unisonRefs_.readWithCc(midiCc_));
 
     const bool hasMts = mtsClient_.hasMaster();
     const bool useTable = customTuningLoaded_.load(std::memory_order_relaxed) || hasMts;
@@ -707,7 +708,7 @@ void OpenZetaProcessor::changeProgramName(int /*index*/, const juce::String& new
 
 zeta::ZetaPatch OpenZetaProcessor::currentPatchSnapshot() const {
     zeta::ZetaPatch p = basePatch_;
-    rawParams_.applyToPatch(p);
+    rawParams_.applyToPatch(p, &midiCc_);
     return p;
 }
 
@@ -906,12 +907,12 @@ bool OpenZetaProcessor::saveCurrentPatchToUserBank(const juce::String& patchName
 }
 
 void OpenZetaProcessor::createUserBank(const juce::String& bankName) {
-    const auto clean = bankName.trim().isEmpty() ? juce::String("User Bank") : bankName.trim();
+    const auto stem = suite::WavDragButton::sanitizeExportStem(bankName, "User Bank");
     const auto root = userBanksRoot();
     root.createDirectory();
-    auto dst = root.getChildFile(juce::File::createLegalFileName(clean) + ".fxb");
+    auto dst = root.getChildFile(stem + ".fxb");
     if (dst.existsAsFile())
-        dst = root.getNonexistentChildFile(juce::File::createLegalFileName(clean), ".fxb", true);
+        dst = root.getNonexistentChildFile(stem, ".fxb", true);
 
     std::vector<zeta::ZetaPatch> starter;
     auto initP = zeta::ZetaPatch::makeInit();
@@ -959,7 +960,7 @@ void OpenZetaProcessor::renameUserBank(const juce::String& bankId, const juce::S
 
     const auto root = oldFile.existsAsFile() ? oldFile.getParentDirectory() : userBanksRoot();
     root.createDirectory();
-    const auto newFile = root.getChildFile(juce::File::createLegalFileName(clean) + ".fxb");
+    const auto newFile = root.getChildFile(suite::WavDragButton::sanitizeExportStem(clean, "User Bank") + ".fxb");
     juce::MemoryBlock mb;
     juce::String err;
     if (zeta::ZetaFxb::saveBankFxb(patches, mb, err) && newFile.replaceWithData(mb.getData(), mb.getSize())) {
@@ -993,9 +994,10 @@ void OpenZetaProcessor::duplicateUserBank(const juce::String& bankId) {
 
     const auto root = userBanksRoot();
     root.createDirectory();
-    auto dst = root.getChildFile(juce::File::createLegalFileName(baseName) + ".fxb");
+    const auto stem = suite::WavDragButton::sanitizeExportStem(baseName, "User Bank Copy");
+    auto dst = root.getChildFile(stem + ".fxb");
     if (dst.existsAsFile())
-        dst = root.getNonexistentChildFile(juce::File::createLegalFileName(baseName), ".fxb", true);
+        dst = root.getNonexistentChildFile(stem, ".fxb", true);
 
     juce::MemoryBlock mb;
     juce::String err;
@@ -1311,7 +1313,7 @@ bool OpenZetaProcessor::exportUserBanksZip(const juce::File& zipFile) const {
             juce::MemoryBlock mb;
             juce::String err;
             if (zeta::ZetaFxb::saveBankFxb(b.patches, mb, err))
-                memFiles.emplace_back("UserBanks/" + juce::File::createLegalFileName(b.name) + ".fxb", std::move(mb));
+                memFiles.emplace_back("UserBanks/" + suite::WavDragButton::sanitizeExportStem(b.name, "User_Bank") + ".fxb", std::move(mb));
         }
         if (memFiles.empty()) {
             const auto cur = currentPatchSnapshot();
@@ -1319,7 +1321,7 @@ bool OpenZetaProcessor::exportUserBanksZip(const juce::File& zipFile) const {
             juce::String err;
             if (zeta::ZetaFxb::saveSingleFxp(cur, mb, err)) {
                 const auto nm = juce::String::fromUTF8(cur.name).trim();
-                memFiles.emplace_back("UserBanks/" + juce::File::createLegalFileName(nm.isNotEmpty() ? nm : "Zeta_Patch") + ".fxp",
+                memFiles.emplace_back("UserBanks/" + suite::WavDragButton::sanitizeExportStem(nm, "Zeta_Patch") + ".fxp",
                                       std::move(mb));
             }
         }
@@ -1484,7 +1486,7 @@ juce::File OpenZetaProcessor::renderPreviewWavClip() {
     zeta::ZetaEngine previewEng;
     previewEng.prepare(sr, 512);
     previewEng.setPatch(currentPatchSnapshot());
-    previewEng.setUnisonParams(unisonRefs_.read());
+    previewEng.setUnisonParams(unisonRefs_.readWithCc(midiCc_));
 
     static constexpr int kChord[4] = {48, 55, 63, 67};
     for (int n : kChord)

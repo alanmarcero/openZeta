@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <string>
 
+class MidiCcMapping;
+
 namespace zeta_plugin {
 
 // Canonical parameter ID builders
@@ -167,7 +169,7 @@ struct RawParamTable {
     std::array<std::atomic<float>*, suite::ExtendedSettings::kNumMacros> macros{};
 
     void bind(juce::AudioProcessorValueTreeState& apvts) noexcept;
-    void applyToPatch(zeta::ZetaPatch& p) const noexcept;
+    void applyToPatch(zeta::ZetaPatch& p, const MidiCcMapping* cc = nullptr) const noexcept;
 };
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

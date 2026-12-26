@@ -9,6 +9,16 @@
 
 namespace zeta_ui {
 
+namespace {
+
+inline MidiCcMapping* processorMidiCc(juce::AudioProcessorValueTreeState& apvts) noexcept {
+    if (auto* proc = dynamic_cast<zeta_plugin::OpenZetaProcessor*>(&apvts.processor))
+        return &proc->midiCc();
+    return nullptr;
+}
+
+} // namespace
+
 // ============================================================================
 // ZetaActionButton (SUITE-039 protected)
 // ============================================================================
@@ -173,15 +183,34 @@ void ZetaRotaryKnob::InnerSlider::mouseDown(const juce::MouseEvent& e) {
             owner_.onMenu_(owner_.paramId_, owner_);
         return;
     }
-    if (e.mods.isCommandDown()) {
-        if (auto* p = owner_.apvts_.getParameter(owner_.paramId_)) {
+    auto* cc = processorMidiCc(owner_.apvts_);
+    if (cc != nullptr && cc->isLocked(owner_.paramId_))
+        return;
+    if (e.mods.isCommandDown() || e.mods.isCtrlDown()) {
+        if (cc != nullptr)
+            cc->resetParamToDefault(owner_.paramId_);
+        else if (auto* p = owner_.apvts_.getParameter(owner_.paramId_)) {
             p->beginChangeGesture();
             p->setValueNotifyingHost(p->getDefaultValue());
             p->endChangeGesture();
         }
+        owner_.repaint();
         return;
     }
     juce::Slider::mouseDown(e);
+}
+
+void ZetaRotaryKnob::InnerSlider::mouseDoubleClick(const juce::MouseEvent& e) {
+    if (e.mods.isPopupMenu() || e.mods.isAltDown())
+        return;
+    auto* cc = processorMidiCc(owner_.apvts_);
+    if (cc != nullptr) {
+        if (!cc->isLocked(owner_.paramId_))
+            cc->resetParamToDefault(owner_.paramId_);
+        owner_.repaint();
+        return;
+    }
+    juce::Slider::mouseDoubleClick(e);
 }
 
 void ZetaRotaryKnob::InnerSlider::mouseDrag(const juce::MouseEvent& e) {
@@ -224,8 +253,13 @@ void ZetaRotaryKnob::paint(juce::Graphics& g) {
     float norm = 0.0f;
     juce::String valStr;
     if (auto* p = apvts_.getParameter(paramId_)) {
-        norm = std::clamp(p->getValue(), 0.0f, 1.0f);
-        valStr = p->getCurrentValueAsText();
+        if (const auto* cc = processorMidiCc(apvts_)) {
+            norm = std::clamp(p->convertTo0to1(cc->valueFor(paramId_)), 0.0f, 1.0f);
+            valStr = cc->formattedValueFor(paramId_);
+        } else {
+            norm = std::clamp(p->getValue(), 0.0f, 1.0f);
+            valStr = p->getCurrentValueAsText();
+        }
     } else {
         norm = static_cast<float>(slider_.valueToProportionOfLength(slider_.getValue()));
         valStr = juce::String(slider_.getValue(), 2);
@@ -335,15 +369,34 @@ void ZetaVerticalFader::InnerSlider::mouseDown(const juce::MouseEvent& e) {
             owner_.onMenu_(owner_.paramId_, owner_);
         return;
     }
-    if (e.mods.isCommandDown()) {
-        if (auto* p = owner_.apvts_.getParameter(owner_.paramId_)) {
+    auto* cc = processorMidiCc(owner_.apvts_);
+    if (cc != nullptr && cc->isLocked(owner_.paramId_))
+        return;
+    if (e.mods.isCommandDown() || e.mods.isCtrlDown()) {
+        if (cc != nullptr)
+            cc->resetParamToDefault(owner_.paramId_);
+        else if (auto* p = owner_.apvts_.getParameter(owner_.paramId_)) {
             p->beginChangeGesture();
             p->setValueNotifyingHost(p->getDefaultValue());
             p->endChangeGesture();
         }
+        owner_.repaint();
         return;
     }
     juce::Slider::mouseDown(e);
+}
+
+void ZetaVerticalFader::InnerSlider::mouseDoubleClick(const juce::MouseEvent& e) {
+    if (e.mods.isPopupMenu() || e.mods.isAltDown())
+        return;
+    auto* cc = processorMidiCc(owner_.apvts_);
+    if (cc != nullptr) {
+        if (!cc->isLocked(owner_.paramId_))
+            cc->resetParamToDefault(owner_.paramId_);
+        owner_.repaint();
+        return;
+    }
+    juce::Slider::mouseDoubleClick(e);
 }
 
 void ZetaVerticalFader::InnerSlider::mouseDrag(const juce::MouseEvent& e) {
@@ -371,10 +424,14 @@ void ZetaVerticalFader::paint(juce::Graphics& g) {
     g.drawText(label_, 0, 0, getWidth(), static_cast<int>(topH), juce::Justification::centred, false);
 
     float norm = 0.0f;
-    if (auto* p = apvts_.getParameter(paramId_))
-        norm = std::clamp(p->getValue(), 0.0f, 1.0f);
-    else
+    if (auto* p = apvts_.getParameter(paramId_)) {
+        if (const auto* cc = processorMidiCc(apvts_))
+            norm = std::clamp(p->convertTo0to1(cc->valueFor(paramId_)), 0.0f, 1.0f);
+        else
+            norm = std::clamp(p->getValue(), 0.0f, 1.0f);
+    } else {
         norm = static_cast<float>(slider_.valueToProportionOfLength(slider_.getValue()));
+    }
 
     const float trackTop = topH + 5.0f;
     const float trackBot = b.getHeight() - botH - 5.0f;
@@ -421,7 +478,10 @@ void ZetaVerticalFader::paint(juce::Graphics& g) {
     // Bottom formatted musical readout (dB, ms/s, %)
     juce::String txt;
     if (auto* p = apvts_.getParameter(paramId_)) {
-        txt = p->getCurrentValueAsText();
+        if (const auto* cc = processorMidiCc(apvts_))
+            txt = cc->formattedValueFor(paramId_);
+        else
+            txt = p->getCurrentValueAsText();
     } else {
         const int dispPct = static_cast<int>(std::lround(norm * 100.0f));
         txt = bipolar_
@@ -473,15 +533,34 @@ void ZetaMatrixBar::InnerSlider::mouseDown(const juce::MouseEvent& e) {
             owner_.onMenu_(owner_.paramId_, owner_);
         return;
     }
-    if (e.mods.isCommandDown()) {
-        if (auto* p = owner_.apvts_.getParameter(owner_.paramId_)) {
+    auto* cc = processorMidiCc(owner_.apvts_);
+    if (cc != nullptr && cc->isLocked(owner_.paramId_))
+        return;
+    if (e.mods.isCommandDown() || e.mods.isCtrlDown()) {
+        if (cc != nullptr)
+            cc->resetParamToDefault(owner_.paramId_);
+        else if (auto* p = owner_.apvts_.getParameter(owner_.paramId_)) {
             p->beginChangeGesture();
             p->setValueNotifyingHost(p->getDefaultValue());
             p->endChangeGesture();
         }
+        owner_.repaint();
         return;
     }
     juce::Slider::mouseDown(e);
+}
+
+void ZetaMatrixBar::InnerSlider::mouseDoubleClick(const juce::MouseEvent& e) {
+    if (e.mods.isPopupMenu() || e.mods.isAltDown())
+        return;
+    auto* cc = processorMidiCc(owner_.apvts_);
+    if (cc != nullptr) {
+        if (!cc->isLocked(owner_.paramId_))
+            cc->resetParamToDefault(owner_.paramId_);
+        owner_.repaint();
+        return;
+    }
+    juce::Slider::mouseDoubleClick(e);
 }
 
 void ZetaMatrixBar::InnerSlider::mouseDrag(const juce::MouseEvent& e) {
@@ -503,8 +582,12 @@ void ZetaMatrixBar::paint(juce::Graphics& g) {
     g.fillRoundedRectangle(b, 3.0f);
 
     float norm = 0.5f;
-    if (auto* p = apvts_.getParameter(paramId_))
-        norm = std::clamp(p->getValue(), 0.0f, 1.0f);
+    if (auto* p = apvts_.getParameter(paramId_)) {
+        if (const auto* cc = processorMidiCc(apvts_))
+            norm = std::clamp(p->convertTo0to1(cc->valueFor(paramId_)), 0.0f, 1.0f);
+        else
+            norm = std::clamp(p->getValue(), 0.0f, 1.0f);
+    }
 
     const auto inner = b.reduced(2.0f);
     const float xCur = inner.getX() + norm * inner.getWidth();
