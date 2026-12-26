@@ -31,11 +31,19 @@ inline std::unique_ptr<juce::AudioProcessorParameterGroup> createAnalogUnisonPar
 
     grp->addChild(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID{kParamUnisonModel, 1}, "Unison Model", 0, 2, 1,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) -> juce::String {
-            if (v <= 0) return "Classic";
-            if (v == 1) return "Analog 60%";
-            return "Analog Full";
-        })));
+        juce::AudioParameterIntAttributes()
+            .withStringFromValueFunction([](int v, int) -> juce::String {
+                if (v <= 0) return "Classic";
+                if (v == 1) return "Analog 60%";
+                return "Analog Full";
+            })
+            .withValueFromStringFunction([](const juce::String &s) -> int {
+                const auto t = s.trim().toLowerCase();
+                if (t.contains("full") || t == "2") return 2;
+                if (t.contains("60") || t.contains("cal") || t == "1") return 1;
+                if (t.contains("clas") || t == "0") return 0;
+                return std::clamp(t.getIntValue(), 0, 2);
+            })));
 
     grp->addChild(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID{kParamUnisonVoices, 1}, "Unison Voices", 2, 12, 4));
@@ -43,26 +51,31 @@ inline std::unique_ptr<juce::AudioProcessorParameterGroup> createAnalogUnisonPar
     grp->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{kParamUnisonDetune, 1}, "Unison Detune",
         juce::NormalisableRange<float>(0.0f, 50.0f, 0.1f), 14.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(
-            [](float v, int) { return juce::String(v, 1) + " ct"; })));
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) { return juce::String(v, 1) + " ct"; })
+            .withValueFromStringFunction([](const juce::String &s) {
+                return std::clamp(s.trim().retainCharacters("0123456789.-+").getFloatValue(), 0.0f, 50.0f);
+            })));
+
+    auto pctFloatAttr = []() {
+        return juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) { return juce::String(juce::roundToInt(v)) + "%"; })
+            .withValueFromStringFunction([](const juce::String &s) {
+                return std::clamp(s.trim().retainCharacters("0123456789.-+").getFloatValue(), 0.0f, 100.0f);
+            });
+    };
 
     grp->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{kParamUnisonSpread, 1}, "Unison Spread",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 0.5f), 75.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(
-            [](float v, int) { return juce::String(juce::roundToInt(v)) + "%"; })));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.5f), 75.0f, pctFloatAttr()));
 
     grp->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{kParamUnisonBody, 1}, "Unison Body Anchor",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 1.0f), 100.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(
-            [](float v, int) { return juce::String(juce::roundToInt(v)) + "%"; })));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 1.0f), 100.0f, pctFloatAttr()));
 
     grp->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{kParamUnisonVintage, 1}, "Unison Vintage Drift",
-        juce::NormalisableRange<float>(0.0f, 100.0f, 1.0f), 100.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(
-            [](float v, int) { return juce::String(juce::roundToInt(v)) + "%"; })));
+        juce::NormalisableRange<float>(0.0f, 100.0f, 1.0f), 100.0f, pctFloatAttr()));
 
     return grp;
 }
@@ -224,7 +237,7 @@ public:
             case 2: return "Unison Voices";
             case 3: return "Unison Detune";
             case 4: return "Unison Spread";
-            default: return {};
+            default: return "Analog Unison Module - Stack 2 to 12 detuned voices with ZDF Body anchor and Hermite analog drift";
         }
     }
 
@@ -352,9 +365,9 @@ public:
         analogBtnRect_ = {unisonBtnRect_.getRight() + 6.0f, btnY, btnW2, btnH};
         ledRect_ = {unisonBtnRect_.getCentreX() - 6.0f, btnY - 6.2f, 12.0f, 4.0f};
 
-        const float slidersX = analogBtnRect_.getRight() + 10.0f;
+        const float slidersX = analogBtnRect_.getRight() + 12.0f;
         const float slidersW = std::max(90.0f, b.getRight() - padX - slidersX);
-        const float gap = 8.0f;
+        const float gap = 14.0f;
         const float cellW = (slidersW - gap * 2.0f) / 3.0f;
         for (int i = 0; i < 3; ++i) {
             paramRects_[static_cast<size_t>(i)] = {
@@ -437,6 +450,11 @@ public:
 
         for (int i = 0; i < 3; ++i) {
             const auto &pr = paramRects_[static_cast<size_t>(i)];
+            if (!compact && i > 0) {
+                const float sepX = 0.5f * (paramRects_[static_cast<size_t>(i - 1)].getRight() + pr.getX());
+                g.setColour(theme_.wellBorder.withAlpha(0.32f));
+                g.drawLine(sepX, pr.getY() + 2.0f, sepX, pr.getBottom() - 3.0f, 0.8f);
+            }
             const bool hi = (hoveredItem_ == 2 + i) || (draggingKnob_ == i);
             if (theme_.controlKind == ControlKind::RotaryKnob)
                 drawRotaryCell(g, pr, kLabels[i], vals[i], norms[i], hi);
@@ -712,12 +730,12 @@ private:
     void drawFaderCell(juce::Graphics &g, juce::Rectangle<float> r, const char *label,
                        const juce::String &valTxt, float norm01, int ticks, bool hi) const
     {
-        const auto topRow = juce::Rectangle<float>(r.getX(), r.getY(), r.getWidth(), 11.0f);
+        const auto topRow = juce::Rectangle<float>(r.getX() + 2.5f, r.getY(), std::max(10.0f, r.getWidth() - 5.0f), 11.0f);
         g.setColour(theme_.labelInk);
-        g.setFont(makeFont(7.2f, false));
+        g.setFont(makeFont(7.1f, false));
         g.drawText(label, topRow, juce::Justification::centredLeft, false);
         g.setColour(theme_.valueInk);
-        g.setFont(makeFont(7.4f, true));
+        g.setFont(makeFont(7.3f, true));
         g.drawText(valTxt, topRow, juce::Justification::centredRight, false);
 
         const float padX = 6.5f;

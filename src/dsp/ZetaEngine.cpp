@@ -83,6 +83,7 @@ void ZetaEngine::reset() noexcept {
     }
     for (int g = 0; g < kNumGlobalLfos; ++g)
         globalLfos_[static_cast<size_t>(g)].reset(0.25f * static_cast<float>(g));
+    globalLfoSpeedMod_.fill(0.0f);
 
     arp_.reset();
     analogUnison_.reset();
@@ -383,11 +384,12 @@ void ZetaEngine::render(float* outL, float* outR, int numSamples, double hostBpm
                          [this](int n) { triggerVoiceNoteOff(n, 64); });
         }
 
-        // 2. Advance Global LFOs
+        // 2. Advance Global LFOs (applying previous chunk's Glb LFO 1/2 Speed mod)
         std::array<float, kNumGlobalLfos> glfoVals{};
         for (int g = 0; g < kNumGlobalLfos; ++g) {
             glfoVals[static_cast<size_t>(g)] = globalLfos_[static_cast<size_t>(g)].advance(
-                waveLib_, patch_.lfos[static_cast<size_t>(kNumLocalLfos + g)], safeBpm, 0.0f, chunk);
+                waveLib_, patch_.lfos[static_cast<size_t>(kNumLocalLfos + g)], safeBpm,
+                globalLfoSpeedMod_[static_cast<size_t>(g)], chunk);
         }
 
         // 3. Control-rate Mod Matrix update per active voice
@@ -433,6 +435,7 @@ void ZetaEngine::render(float* outL, float* outR, int numSamples, double hostBpm
             minp.pitchBend = pitchBend_;
             minp.modWheel = modWheel_;
             minp.breath = breath_;
+            minp.foot = foot_;
             minp.expression = expression_;
             minp.voiceRandom = v.voiceRandom;
             minp.altFlip = v.altFlip;
@@ -448,6 +451,8 @@ void ZetaEngine::render(float* outL, float* outR, int numSamples, double hostBpm
                 hasLatestVoice = true;
             }
         }
+        globalLfoSpeedMod_[0] = hasLatestVoice ? latestVoiceMod.lfoSpeed[6] : 0.0f;
+        globalLfoSpeedMod_[1] = hasLatestVoice ? latestVoiceMod.lfoSpeed[7] : 0.0f;
         lastActiveVoices_ = activeCount;
 
         // Refresh FFT bandlimited waveshaper mipmaps if modulated or edited
@@ -493,7 +498,15 @@ void ZetaEngine::render(float* outL, float* outR, int numSamples, double hostBpm
                 oscBus[oi] = std::clamp(op.bus + v.mod.oscBus[oi], 0.0f, 1.0f);
 
                 const bool fixedPitch = (mode == OscMode::FixedSync || mode == OscMode::FixedFree);
-                const float baseMidi = fixedPitch ? 60.0f : (v.currentNote + bendSemis + pitchEgSemis);
+                float baseNote = v.currentNote;
+                if (useCustomTuning_ && !fixedPitch) {
+                    const float clampedN = std::clamp(v.currentNote, 0.0f, 127.0f);
+                    const int n0 = std::clamp(static_cast<int>(std::floor(clampedN)), 0, 126);
+                    const float frac = clampedN - static_cast<float>(n0);
+                    baseNote = tuningNotes_[static_cast<size_t>(n0)]
+                             + frac * (tuningNotes_[static_cast<size_t>(n0 + 1)] - tuningNotes_[static_cast<size_t>(n0)]);
+                }
+                const float baseMidi = fixedPitch ? 60.0f : (baseNote + bendSemis + pitchEgSemis);
                 const float oscMidi = baseMidi
                                     + static_cast<float>(op.octave * 12 + op.transpose)
                                     + op.fine
@@ -680,6 +693,7 @@ void ZetaEngine::render(float* outL, float* outR, int numSamples, double hostBpm
                     float midR = bus1R + (f2On ? 0.0f : bus2R);
                     if (f1On) {
                         FilterParams f1Serial = patch_.filters[0];
+                        f1Serial.level = std::clamp(f1Serial.level + v.mod.fltLevel[0], 0.0f, 1.5f);
                         if (f2On)
                             f1Serial.pan = 0.0f;
                         v.filters[0].processSample(midL, midR, midL, midR, f1Serial,
@@ -690,6 +704,7 @@ void ZetaEngine::render(float* outL, float* outR, int numSamples, double hostBpm
                     const float in2R = midR + (f2On ? bus2R : 0.0f);
                     if (f2On) {
                         FilterParams f2Serial = patch_.filters[1];
+                        f2Serial.level = std::clamp(f2Serial.level + v.mod.fltLevel[1], 0.0f, 1.5f);
                         if (f1On)
                             f2Serial.pan = std::clamp(0.5f * (patch_.filters[0].pan + patch_.filters[1].pan), -1.0f, 1.0f);
                         v.filters[1].processSample(in2L, in2R, vOutL, vOutR, f2Serial,
@@ -704,12 +719,16 @@ void ZetaEngine::render(float* outL, float* outR, int numSamples, double hostBpm
                     float f1L = 0.0f, f1R = 0.0f;
                     float f2L = 0.0f, f2R = 0.0f;
                     if (f1On) {
-                        v.filters[0].processSample(bus1L, bus1R, f1L, f1R, patch_.filters[0],
+                        FilterParams f1Par = patch_.filters[0];
+                        f1Par.level = std::clamp(f1Par.level + v.mod.fltLevel[0], 0.0f, 1.5f);
+                        v.filters[0].processSample(bus1L, bus1R, f1L, f1R, f1Par,
                                                    v.mod.fltCutoff[0], v.mod.fltReso[0],
                                                    v.mod.fltSep[0], v.mod.fltPan[0]);
                     }
                     if (f2On) {
-                        v.filters[1].processSample(bus2L, bus2R, f2L, f2R, patch_.filters[1],
+                        FilterParams f2Par = patch_.filters[1];
+                        f2Par.level = std::clamp(f2Par.level + v.mod.fltLevel[1], 0.0f, 1.5f);
+                        v.filters[1].processSample(bus2L, bus2R, f2L, f2R, f2Par,
                                                    v.mod.fltCutoff[1], v.mod.fltReso[1],
                                                    v.mod.fltSep[1], v.mod.fltPan[1]);
                     }

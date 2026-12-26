@@ -133,6 +133,8 @@ public:
                   bool bipolar);
     ~ZetaMatrixBar() override;
 
+    const juce::String& paramId() const noexcept { return paramId_; }
+
     void paint(juce::Graphics& g) override;
     void resized() override;
 

@@ -129,10 +129,14 @@ struct ModTargets {
     float fxModRate = 0.0f;
     float fxDelayMix = 0.0f;
     float fxDelayFbk = 0.0f;
+    float fxDelayTone = 0.0f;
     float fxRevMix = 0.0f;
     float fxRevSize = 0.0f;
+    float fxRevDamp = 0.0f;
+    float fxMasterMix = 0.0f;
     float fxEqHigh = 0.0f;
     float fxEqLow = 0.0f;
+    float fxCabMix = 0.0f;
 };
 
 class ZetaModMatrix final {

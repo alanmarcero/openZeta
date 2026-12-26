@@ -45,6 +45,31 @@ constexpr const char* kLfoKnobLabels[6]   = {"MORPH", "RATE", "SYNC", "PHASE", "
 
 constexpr const char* kEqBandLabels[7] = {"63", "160", "400", "1k", "2.5k", "6.3k", "16k"};
 
+juce::String compactOscBadgeName(int waveIdx, int oscMode) {
+    if (waveIdx <= 0)
+        return "OFF";
+    juce::String s(zeta::waveformName(waveIdx));
+    s = s.replace("Vintage ", "Vnt ")
+         .replace("Pure ", "")
+         .replace("Double ", "Dbl ")
+         .replace("Super Harmonic ", "SupHrm ")
+         .replace("Warm Tri-Saw", "Tri-Saw")
+         .replace("Hollow Pulse", "Hol Pls")
+         .replace("String Ensemble", "Strings")
+         .replace("Vocal Choir ", "Choir ")
+         .replace("Throat Formant", "Throat")
+         .replace("Filtered Noise", "Flt Nse")
+         .replace("White Noise", "Wht Nse")
+         .replace("Metallic ", "Metal ")
+         .replace("Formant ", "Frmt ")
+         .replace("Drawbar ", "Org ")
+         .replace("AcidReso ", "Acid ")
+         .replace("User Wave ", "User ");
+    if (oscMode == 4 || oscMode == 5)
+        return "8x " + s.substring(0, 6).trimEnd();
+    return (s.length() > 9) ? s.substring(0, 9).trimEnd() : s;
+}
+
 } // namespace
 
 OpenZetaEditor::OpenZetaEditor(OpenZetaProcessor& processor)
@@ -63,6 +88,10 @@ OpenZetaEditor::OpenZetaEditor(OpenZetaProcessor& processor)
     perfDeck_ = std::make_unique<zeta_ui::ZetaPerformanceDeck>(proc_);
     stage_.addAndMakeVisible(*perfDeck_);
 
+    hoverBar_.setTheme(suite::ToolbarTheme::forTheme(suite::UiTheme::DarkGraphite, ZetaPalette::amber));
+    hoverBar_.clearInfo();
+    stage_.addAndMakeVisible(hoverBar_);
+
     // Populate patch name immediately in constructor (SUITE-035)
     toolbar_->setPatchDisplay(proc_.currentPatchName(), proc_.isPatchDirty());
     toolbar_->setKeyboardVisibleState(proc_.isKeyboardVisible());
@@ -71,7 +100,7 @@ OpenZetaEditor::OpenZetaEditor(OpenZetaProcessor& processor)
 
     setWorkstationTab(activeTab_);
     setSelectedOsc(0);
-    setSelectedEg(0);
+    setSelectedEg(zeta::kEgAmpIdx);
     setSelectedLfo(0);
 
     layoutLogicalStage();
@@ -86,7 +115,10 @@ OpenZetaEditor::~OpenZetaEditor() {
 }
 
 int OpenZetaEditor::currentLogicalHeight() const noexcept {
-    return proc_.isKeyboardVisible() ? kLogicalHWithKeys : kLogicalHNoKeys;
+    int h = proc_.isKeyboardVisible() ? kLogicalHWithKeys : kLogicalHNoKeys;
+    if (!proc_.extendedSettings().hoverBarEnabled)
+        h -= suite::HoverInfoBar::kBarHeight;
+    return h;
 }
 
 void OpenZetaEditor::showParamContextMenu(const juce::String& paramId, juce::Component& anchor) {
@@ -128,16 +160,28 @@ void OpenZetaEditor::buildToolbarAndHeader() {
         proc_.apvts(), "poly_mode", "Voice Polyphony Mode (Polyphonic, Mono Retrigger, Mono Legato)", menuCb);
     stage_.addAndMakeVisible(*polyModeCombo_);
 
+    maxVoicesKnob_ = std::make_unique<ZetaRotaryKnob>(
+        proc_.apvts(), "max_voices", "VOICES", "Maximum Polyphony Voices (1..32)", menuCb, ZetaPalette::cyan);
+    stage_.addAndMakeVisible(*maxVoicesKnob_);
+
     glideKnob_ = std::make_unique<ZetaRotaryKnob>(
         proc_.apvts(), "glide_time", "GLIDE", "Portamento / Pitch Glide Time", menuCb, ZetaPalette::cyan);
     stage_.addAndMakeVisible(*glideKnob_);
+
+    bendUpKnob_ = std::make_unique<ZetaRotaryKnob>(
+        proc_.apvts(), "bend_up", "BEND+", "Pitch Bend Wheel Up Range (0..+24 semitones)", menuCb, ZetaPalette::emerald);
+    stage_.addAndMakeVisible(*bendUpKnob_);
+
+    bendDownKnob_ = std::make_unique<ZetaRotaryKnob>(
+        proc_.apvts(), "bend_down", "BEND-", "Pitch Bend Wheel Down Range (0..-24 semitones)", menuCb, ZetaPalette::emerald);
+    stage_.addAndMakeVisible(*bendDownKnob_);
 
     mainLvlKnob_ = std::make_unique<ZetaRotaryKnob>(
         proc_.apvts(), "main_level", "VOICE", "Patch Voice Output Trim Level", menuCb, ZetaPalette::amber);
     stage_.addAndMakeVisible(*mainLvlKnob_);
 
     importFxbBtn_ = std::make_unique<ZetaActionButton>(
-        "IMPORT .FXB", "Import a Zeta .fxb bank, .fxp preset, or .zip soundbank archive", ZetaPalette::amber);
+        "LOAD .FXB", "Import a Zeta .fxb bank, .fxp preset, or .zip soundbank archive", ZetaPalette::amber);
     importFxbBtn_->onClick = [this]() { promptImportBankFile(); };
     stage_.addAndMakeVisible(*importFxbBtn_);
 
@@ -147,13 +191,13 @@ void OpenZetaEditor::buildToolbarAndHeader() {
     stage_.addAndMakeVisible(*loadWavBtn_);
 
     tabSynthBtn_ = std::make_unique<ZetaActionButton>(
-        "SYNTH & WAVESHAPER", "Show 6-Oscillator 14-Waveshaper Deck, Dual 36 dB Filters, Envelopes, LFOs & X-Y Pad",
+        "SYNTH & SHAPERS", "Show 6-Oscillator 14-Waveshaper Deck, Dual 36 dB Filters, Envelopes, LFOs & X-Y Pad",
         ZetaPalette::amber);
     tabSynthBtn_->onClick = [this]() { setWorkstationTab(0); };
     stage_.addAndMakeVisible(*tabSynthBtn_);
 
     tabMatrixFxBtn_ = std::make_unique<ZetaActionButton>(
-        "MATRIX & MASTER FX", "Show 16-Row Curved Modulation Matrix, 6-Stage Mastering FX & 7-Band Graphic EQ / Simulator",
+        "MATRIX & FX", "Show 16-Row Curved Modulation Matrix, 6-Stage Mastering FX & 7-Band Graphic EQ / Simulator",
         ZetaPalette::cyan);
     tabMatrixFxBtn_->onClick = [this]() { setWorkstationTab(1); };
     stage_.addAndMakeVisible(*tabMatrixFxBtn_);
@@ -477,13 +521,16 @@ void OpenZetaEditor::layoutLogicalStage() {
     toolbar_->setBounds(0, 0, kLogicalW, suite::SuiteToolbar::kBarHeight);
 
     // Workstation Brand & Global Voice Header (y = 30..76)
-    polyModeCombo_->setBounds(504, 41, 82, 24);
-    glideKnob_->setBounds(592, 32, 46, 42);
-    mainLvlKnob_->setBounds(642, 32, 46, 42);
-    importFxbBtn_->setBounds(696, 41, 90, 24);
-    loadWavBtn_->setBounds(792, 41, 86, 24);
-    tabSynthBtn_->setBounds(892, 39, 164, 28);
-    tabMatrixFxBtn_->setBounds(1062, 39, 166, 28);
+    polyModeCombo_->setBounds(474, 41, 74, 24);
+    maxVoicesKnob_->setBounds(552, 32, 42, 42);
+    glideKnob_->setBounds(596, 32, 42, 42);
+    bendUpKnob_->setBounds(640, 32, 42, 42);
+    bendDownKnob_->setBounds(684, 32, 42, 42);
+    mainLvlKnob_->setBounds(728, 32, 42, 42);
+    importFxbBtn_->setBounds(776, 41, 76, 24);
+    loadWavBtn_->setBounds(856, 41, 74, 24);
+    tabSynthBtn_->setBounds(938, 39, 146, 28);
+    tabMatrixFxBtn_->setBounds(1088, 39, 142, 28);
 
     // Workspace Page Container (y = 76..720 -> h = 644)
     const juce::Rectangle<int> pageRect(0, 76, kLogicalW, 644);
@@ -598,11 +645,16 @@ void OpenZetaEditor::layoutLogicalStage() {
         eqFaders_[static_cast<size_t>(b)]->setBounds(648 + b * 44, 434, 40, 194);
     eqSimScope_->setBounds(964, 434, 256, 194);
 
-    // Bottom Collapsible Performance Deck
+    // Bottom Collapsible Performance Deck + Docked Hover Parameter Bar
     const bool kbVis = proc_.isKeyboardVisible();
     perfDeck_->setVisible(kbVis);
     if (kbVis)
         perfDeck_->setBounds(10, 722, 1220, 92);
+
+    const bool hoverVis = proc_.extendedSettings().hoverBarEnabled;
+    hoverBar_.setVisible(hoverVis);
+    if (hoverVis)
+        hoverBar_.setBounds(0, kbVis ? 816 : 720, kLogicalW, suite::HoverInfoBar::kBarHeight);
 
     if (patchBrowser_ != nullptr)
         patchBrowser_->setBounds(18, 36, kLogicalW - 36, logH - 54);
@@ -734,13 +786,11 @@ void OpenZetaEditor::refreshFromProcessorNow() {
     toolbar_->setKeyboardVisibleState(proc_.isKeyboardVisible());
     toolbar_->updateTelemetry(snap.peakL, snap.peakR, snap.grDb, snap.clipped, snap.activeVoices, snap.cpuPct);
 
-    // Update all 6 Osc tabs with live LED & wave/MULTI badge simultaneously!
+    // Update all 6 Osc tabs with live LED & compact non-truncated wave/MULTI badge simultaneously!
     for (int o = 0; o < zeta::kNumOscs; ++o) {
         const auto& op = patch.oscs[static_cast<size_t>(o)];
         const bool oscActive = (op.wave > 0 && op.level > 0.005f);
-        juce::String badge = (op.wave == 0) ? "OFF" : juce::String(zeta::waveformName(op.wave)).substring(0, 9);
-        if (op.wave > 0 && (op.mode == 4 || op.mode == 5))
-            badge = "8x " + badge.substring(0, 6);
+        const juce::String badge = compactOscBadgeName(op.wave, op.mode);
         oscTabs_[static_cast<size_t>(o)]->setHasLedDot(true, oscActive);
         oscTabs_[static_cast<size_t>(o)]->setActiveState(o == selectedOsc_, badge);
     }
@@ -765,17 +815,51 @@ void OpenZetaEditor::refreshFromProcessorNow() {
     eqSimScope_->updateFx(patch.fx);
     perfDeck_->updateFromSnapshot(snap.heldNotesLo, snap.heldNotesHi, snap.pitchBend14, snap.modWheel7);
 
+    if (patchBrowser_ != nullptr && patchBrowser_->isVisible()) {
+        patchBrowser_->setCurrentPatchUri(proc_.currentBankId() + "::" + juce::String(proc_.currentPatchIndex()),
+                                          proc_.isPatchDirty());
+    }
+
     stage_.repaint(0, 30, kLogicalW, 46);
     if (activeTab_ == 1)
         matrixFxPage_.repaint(10, 50, 36, 570);
 }
 
+void OpenZetaEditor::updateHoverBarFromCursor() {
+    if (!hoverBar_.isVisible())
+        return;
+    juce::Component* c = juce::Desktop::getInstance().getMainMouseSource().getComponentUnderMouse();
+    juce::String pid;
+    juce::String tip;
+    while (c != nullptr && c != this) {
+        if (auto* k = dynamic_cast<ZetaRotaryKnob*>(c)) { pid = k->paramId(); tip = k->getTooltip(); break; }
+        if (auto* f = dynamic_cast<ZetaVerticalFader*>(c)) { pid = f->paramId(); tip = f->getTooltip(); break; }
+        if (auto* m = dynamic_cast<ZetaMatrixBar*>(c)) { pid = m->paramId(); tip = m->getTooltip(); break; }
+        if (auto* cb = dynamic_cast<ZetaParamCombo*>(c)) { pid = cb->paramId(); tip = cb->getTooltip(); break; }
+        if (auto* xy = dynamic_cast<zeta_ui::ZetaXyMorphPad*>(c)) { pid = "xy_x"; tip = xy->getTooltip(); break; }
+        c = c->getParentComponent();
+    }
+    if (pid.isEmpty()) {
+        hoverBar_.clearInfo();
+        return;
+    }
+    if (auto* p = dynamic_cast<juce::RangedAudioParameter*>(proc_.apvts().getParameter(pid))) {
+        hoverBar_.setInfo(p->getName(64), p->getCurrentValueAsText(),
+                          proc_.midiCc().assignment(pid),
+                          proc_.midiCc().isLocked(pid),
+                          proc_.midiCc().isLearning(pid),
+                          tip);
+    }
+}
+
 void OpenZetaEditor::timerCallback() {
+    proc_.syncPendingProgramChange();
     if (statusBannerTicks_ > 0) {
         --statusBannerTicks_;
         if (statusBannerTicks_ == 0)
             statusBanner_.clear();
     }
+    updateHoverBarFromCursor();
     refreshFromProcessorNow();
 }
 
@@ -830,16 +914,16 @@ void OpenZetaEditor::paintStageBackground(juce::Graphics& g) const {
     g.setFont(ZetaFonts::instance().mono(8.8f));
     g.drawText("6-OSC FFT WAVESHAPING SYNTH", 53, 56, 196, 13, juce::Justification::centredLeft, false);
 
-    // Center OLED Patch & Engine Telemetry Pill (x = 248..494)
-    const juce::Rectangle<float> oled(248.0f, 36.0f, 246.0f, 34.0f);
+    // Center OLED Patch & Engine Telemetry Pill (x = 244..468)
+    const juce::Rectangle<float> oled(244.0f, 36.0f, 224.0f, 34.0f);
     zeta_ui::drawOledWell(g, oled);
 
     g.setColour(ZetaPalette::amberBright);
-    g.setFont(ZetaFonts::instance().labelBold(12.2f));
+    g.setFont(ZetaFonts::instance().labelBold(11.8f));
     const juce::String dispText = statusBanner_.isNotEmpty()
         ? statusBanner_
         : (juce::String::formatted("%03d  ", proc_.currentPatchIndex() + 1) + proc_.currentPatchName());
-    g.drawText(dispText, 256, 38, 230, 16, juce::Justification::centredLeft, true);
+    g.drawText(dispText, 251, 38, 210, 16, juce::Justification::centredLeft, true);
 
     const auto patch = proc_.currentPatchSnapshot();
     int activeOscs = 0;
@@ -851,10 +935,10 @@ void OpenZetaEditor::paintStageBackground(juce::Graphics& g) const {
         }
     }
     g.setColour(ZetaPalette::cyanBright);
-    g.setFont(ZetaFonts::instance().mono(8.8f));
+    g.setFont(ZetaFonts::instance().mono(8.5f));
     const juce::String subInfo = "OSCS:" + juce::String(activeOscs) + "/6 (" + juce::String(totalSaws)
-                               + " OSC/V)  •  FLT:" + (patch.filterRouting != 0 ? "SERIAL" : "PARALLEL");
-    g.drawText(subInfo, 256, 54, 230, 13, juce::Justification::centredLeft, false);
+                               + " OSC/V)  |  FLT:" + (patch.filterRouting != 0 ? "SERIAL" : "PARALLEL");
+    g.drawText(subInfo, 251, 54, 210, 13, juce::Justification::centredLeft, false);
 }
 
 void OpenZetaEditor::paintSynthPageCards(juce::Graphics& g) const {
@@ -930,13 +1014,32 @@ void OpenZetaEditor::paintMatrixFxPageCards(juce::Graphics& g) const {
         g.drawText(juce::String::formatted("%02d", r + 1), 15, ry, 24, 26, juce::Justification::centred);
     }
 
-    // Right: 6-Stage Mastering FX Cards
+    // Right: 6-Stage Mastering FX Cards + Active Stage Status LEDs
     zeta_ui::drawModuleCard(g, {638.0f, 6.0f,   292.0f, 190.0f}, "1. DISTORTION",      ZetaPalette::coral);
     zeta_ui::drawModuleCard(g, {938.0f, 6.0f,   292.0f, 190.0f}, "2. 6-VOICE MOD",     ZetaPalette::cyan);
     zeta_ui::drawModuleCard(g, {638.0f, 202.0f, 184.0f, 184.0f}, "3. COMP",            ZetaPalette::emerald);
     zeta_ui::drawModuleCard(g, {828.0f, 202.0f, 200.0f, 184.0f}, "4. DELAY",           ZetaPalette::amber);
     zeta_ui::drawModuleCard(g, {1034.0f, 202.0f, 196.0f, 184.0f}, "5. REVERB",         ZetaPalette::cyan);
     zeta_ui::drawModuleCard(g, {638.0f, 392.0f, 592.0f, 246.0f}, "6. 7-BAND MASTER EQ", ZetaPalette::amber);
+
+    auto drawStageLed = [&](float x, float y, bool on, juce::Colour col) {
+        g.setColour(juce::Colour(0xff0b0f16));
+        g.fillEllipse(x - 1.0f, y - 1.0f, 8.0f, 8.0f);
+        if (on) {
+            g.setColour(col.withAlpha(0.32f));
+            g.fillEllipse(x - 2.6f, y - 2.6f, 11.2f, 11.2f);
+            g.setColour(col);
+        } else {
+            g.setColour(juce::Colour(0xff27303d));
+        }
+        g.fillEllipse(x, y, 6.0f, 6.0f);
+    };
+    drawStageLed(762.0f,  21.0f, patch.fx.distMode > 0, ZetaPalette::coral);
+    drawStageLed(1062.0f, 21.0f, patch.fx.modMode > 0 && patch.fx.modMix > 0.005f, ZetaPalette::cyanBright);
+    drawStageLed(716.0f,  216.0f, patch.fx.compMode > 0, ZetaPalette::emerald);
+    drawStageLed(914.0f,  216.0f, patch.fx.delayMode > 0 && patch.fx.delayMix > 0.005f, ZetaPalette::amberBright);
+    drawStageLed(1116.0f, 216.0f, patch.fx.revMode > 0 && patch.fx.revMix > 0.005f, ZetaPalette::cyanBright);
+    drawStageLed(830.0f,  407.0f, patch.fx.eqMode > 0 || patch.fx.cabSim > 0, ZetaPalette::emerald);
 }
 
 // ============================================================================
@@ -954,26 +1057,80 @@ void OpenZetaEditor::openPatchBrowser() {
         cb.onAutoAudition = [this]() { proc_.sendUiNoteOn(60, 102); };
         cb.onStopAudition = [this]() { proc_.sendUiNoteOff(60); };
         cb.onSavePatch = [this](const juce::String& nm, const juce::String& cat) {
-            proc_.saveCurrentPatchToUserBank(nm, cat, false);
+            const auto prefBank = (patchBrowser_ != nullptr) ? patchBrowser_->selectedUserBankId() : juce::String{};
+            proc_.saveCurrentPatchToUserBank(nm, cat, false, prefBank);
             if (patchBrowser_ != nullptr) patchBrowser_->reload();
             refreshFromProcessorNow();
         };
         cb.onSavePatchAs = [this](const juce::String& nm, const juce::String& cat) {
-            proc_.saveCurrentPatchToUserBank(nm, cat, true);
+            const auto prefBank = (patchBrowser_ != nullptr) ? patchBrowser_->selectedUserBankId() : juce::String{};
+            proc_.saveCurrentPatchToUserBank(nm, cat, true, prefBank);
             if (patchBrowser_ != nullptr) patchBrowser_->reload();
             refreshFromProcessorNow();
         };
         cb.onRevertPatch = [this]() { proc_.revertCurrentPatch(); refreshFromProcessorNow(); };
         cb.onInitPatch = [this]() { proc_.loadInitPatch(); refreshFromProcessorNow(); };
         cb.onMutatePatch = [this](float amt) { proc_.loadMutatedPatch(amt); refreshFromProcessorNow(); };
+        cb.onCopyPatch = [this]() { proc_.copyPatchToClipboard(); };
+        cb.onPastePatch = [this]() { proc_.pastePatchFromClipboard(); refreshFromProcessorNow(); };
         cb.onImportFiles = [this]() { promptImportBankFile(); };
-        cb.onExportSyx = [this]() { promptExportBankFxb(); };
+        cb.onExportSyx = [this]() { promptExportFxbOrFxpMenu(); };
+        cb.onExportZip = [this]() { promptExportZipPack(); };
+        cb.onExportBank = [this](const juce::String& bankId) { promptExportBankFxb(true, bankId); };
+        cb.onCreateUserBank = [this](const juce::String& bankName) {
+            proc_.createUserBank(bankName);
+            refreshFromProcessorNow();
+        };
+        cb.onRenameUserBank = [this](const juce::String& bankId, const juce::String& newName) {
+            proc_.renameUserBank(bankId, newName);
+            refreshFromProcessorNow();
+        };
+        cb.onDuplicateUserBank = [this](const juce::String& bankId) { proc_.duplicateUserBank(bankId); };
+        cb.onDeleteUserBank = [this](const juce::String& bankId) {
+            proc_.deleteUserBank(bankId);
+            refreshFromProcessorNow();
+        };
+        cb.onRenameUserPatch = [this](const suite::PatchRecord& rec, const juce::String& newName) {
+            proc_.renameUserPatch(rec.bankId, rec.slotIndex, newName);
+            refreshFromProcessorNow();
+        };
+        cb.onDuplicateUserPatch = [this](const suite::PatchRecord& rec) {
+            proc_.duplicateUserPatch(rec.bankId, rec.slotIndex);
+        };
+        cb.onDeleteUserPatch = [this](const suite::PatchRecord& rec) {
+            proc_.deleteUserPatch(rec.bankId, rec.slotIndex);
+            refreshFromProcessorNow();
+        };
+        cb.onRescan = [this]() { proc_.rescanUserBanks(); };
+        cb.onAddExternalFolder = [this](const juce::File& folder) {
+            proc_.patchManager().addExternalSource(folder);
+            proc_.rescanUserBanks();
+        };
+        cb.onAddExternalFile = [this](const juce::File& file) {
+            proc_.patchManager().addExternalSource(file);
+            proc_.rescanUserBanks();
+        };
+        cb.onRemoveExternalSource = [this](const juce::String& id) {
+            proc_.patchManager().removeExternalSource(id);
+            proc_.rescanUserBanks();
+        };
         cb.onClose = [this]() { closePatchBrowser(); };
 
         patchBrowser_ = std::make_unique<suite::PatchBrowserComponent>(proc_.patchManager(), std::move(cb));
+        patchBrowser_->setTheme(suite::ToolbarTheme::forTheme(proc_.extendedSettings().theme, ZetaPalette::amber));
+        patchBrowser_->setExportButtonLabels("Exp .fxb",
+                                             "Export active full bank (.fxb) or single preset (.fxp)",
+                                             "Exp .zip",
+                                             "Export portable .zip soundbank pack of User Banks & metadata");
+        patchBrowser_->setImportBankCtaText("Import .FXB / .FXP / .ZIP...",
+                                            "Import one or more Zeta .fxb/.fxp files or .zip soundbank archives");
         stage_.addAndMakeVisible(*patchBrowser_);
         layoutLogicalStage();
+    } else {
+        proc_.rescanUserBanks();
     }
+    patchBrowser_->setCurrentPatchUri(proc_.currentBankId() + "::" + juce::String(proc_.currentPatchIndex()),
+                                      proc_.isPatchDirty());
     patchBrowser_->setVisible(true);
     patchBrowser_->toFront(true);
     patchBrowser_->reload();
@@ -992,16 +1149,66 @@ void OpenZetaEditor::openSettingsDialog() {
 
         suite::ExtendedSettingsDialog::Callbacks cb;
         cb.onSettingsChanged = [this](const suite::ExtendedSettings& s) {
+            const bool layoutChanged = (s.keyboardVisible != proc_.isKeyboardVisible())
+                                    || (s.hoverBarEnabled != hoverBar_.isVisible());
             proc_.applyExtendedSettings(s);
+            const auto th = suite::ToolbarTheme::forTheme(s.theme, ZetaPalette::amber);
+            toolbar_->setTheme(th);
             toolbar_->setPostFxActive(s.rt.postFx.enabled);
+            toolbar_->setKeyboardVisibleState(s.keyboardVisible);
+            hoverBar_.setTheme(th);
+            if (patchBrowser_ != nullptr)
+                patchBrowser_->setTheme(th);
+            if (settingsDialog_ != nullptr)
+                settingsDialog_->setTheme(th);
+            if (layoutChanged) {
+                layoutLogicalStage();
+                setSize(static_cast<int>(std::lround(static_cast<float>(kLogicalW) * zoomScale_)),
+                        static_cast<int>(std::lround(static_cast<float>(currentLogicalHeight()) * zoomScale_)));
+            }
+            refreshFromProcessorNow();
         };
         cb.onSaveDefaults = [this]() { proc_.saveDefaultSettings(); };
+        cb.onLoadScala = [this](const juce::File& f) {
+            auto s = proc_.extendedSettings();
+            s.sclFilePath = f.getFullPathName();
+            s.tunFilePath.clear();
+            proc_.applyExtendedSettings(s);
+        };
+        cb.onLoadKbm = [this](const juce::File& f) {
+            auto s = proc_.extendedSettings();
+            s.kbmFilePath = f.getFullPathName();
+            proc_.applyExtendedSettings(s);
+        };
+        cb.onLoadTun = [this](const juce::File& f) {
+            auto s = proc_.extendedSettings();
+            s.tunFilePath = f.getFullPathName();
+            proc_.applyExtendedSettings(s);
+        };
+        cb.onResetTuning = [this]() {
+            auto s = proc_.extendedSettings();
+            s.sclFilePath.clear();
+            s.kbmFilePath.clear();
+            s.tunFilePath.clear();
+            s.rt.masterTuneA4Hz = 440.0;
+            s.rt.masterTuneCents = 0.0;
+            proc_.applyExtendedSettings(s);
+        };
         cb.onSaveCcProfile = [this](const juce::File& f) { proc_.midiCc().saveProfile(f); };
         cb.onLoadCcProfile = [this](const juce::File& f) { proc_.midiCc().loadProfile(f); };
         cb.onClose = [this]() { closeSettingsDialog(); };
 
         suite::ExtendedSettingsCapabilities caps;
+        caps.showQuality = false;
         caps.showSafetyBuffer = false;
+        caps.showTurboMidi = false;
+        caps.showMulticore = false;
+        caps.showOpenGl = false;
+        caps.showMpe = false;
+        caps.showMacros = false;
+        caps.showVoicePriority = false;
+        caps.showVintageDrift = false;
+        caps.showVoiceSpread = false;
         caps.showAuthenticDac = false;
 
         settingsDialog_ = std::make_unique<suite::ExtendedSettingsDialog>(
@@ -1024,14 +1231,19 @@ void OpenZetaEditor::promptImportBankFile() {
         "Import Zeta .fxb / .fxp / .zip Bank",
         juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
         "*.fxb;*.fxp;*.zip");
-    fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+    fileChooser_->launchAsync(
+        juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+            | juce::FileBrowserComponent::canSelectMultipleItems,
         [this](const juce::FileChooser& fc) {
-            const auto f = fc.getResult();
-            if (!f.existsAsFile())
+            const auto results = fc.getResults();
+            if (results.isEmpty())
                 return;
-            juce::String msg;
-            proc_.importPresetOrBankFile(f, msg);
-            statusBanner_ = msg;
+            juce::String lastMsg;
+            for (const auto& f : results) {
+                if (f.existsAsFile())
+                    proc_.importPresetOrBankFile(f, lastMsg);
+            }
+            statusBanner_ = lastMsg;
             statusBannerTicks_ = 90;
             if (patchBrowser_ != nullptr && patchBrowser_->isVisible())
                 patchBrowser_->reload();
@@ -1039,20 +1251,58 @@ void OpenZetaEditor::promptImportBankFile() {
         });
 }
 
-void OpenZetaEditor::promptExportBankFxb() {
+void OpenZetaEditor::promptExportFxbOrFxpMenu() {
+    juce::PopupMenu m;
+    m.addItem(1, "Export Active Full Bank (.fxb)");
+    m.addItem(2, "Export Active Single Preset (.fxp)");
+    m.showMenuAsync(juce::PopupMenu::Options{},
+        [safe = juce::Component::SafePointer<OpenZetaEditor>(this)](int sel) {
+            if (safe == nullptr || sel <= 0)
+                return;
+            safe->promptExportBankFxb(sel == 1);
+        });
+}
+
+void OpenZetaEditor::promptExportBankFxb(bool exportWholeBank, const juce::String& bankId) {
+    const juce::String ext = exportWholeBank ? ".fxb" : ".fxp";
+    const juce::String baseTitle = exportWholeBank
+        ? (bankId.isNotEmpty() ? proc_.patchManager().bankNameForId(bankId)
+                               : proc_.patchManager().bankNameForId(proc_.currentBankId()))
+        : proc_.currentPatchName();
+    const juce::String defaultName = juce::File::createLegalFileName(baseTitle.isEmpty() ? "openZeta_Bank" : baseTitle) + ext;
     fileChooser_ = std::make_unique<juce::FileChooser>(
-        "Export Zeta .fxb Bank",
-        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("openZeta_Bank.fxb"),
-        "*.fxb");
+        exportWholeBank ? "Export Zeta .fxb Bank" : "Export Zeta .fxp Single Preset",
+        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(defaultName),
+        "*" + ext);
+    fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+        [this, exportWholeBank, bankId](const juce::FileChooser& fc) {
+            const auto f = fc.getResult();
+            if (f == juce::File())
+                return;
+            juce::String msg;
+            if (exportWholeBank)
+                proc_.exportBankByIdFxb(bankId, f.withFileExtension(".fxb"), msg);
+            else
+                proc_.exportCurrentPatchFxp(f.withFileExtension(".fxp"), msg);
+            statusBanner_ = msg;
+            statusBannerTicks_ = 90;
+        });
+}
+
+void OpenZetaEditor::promptExportZipPack() {
+    fileChooser_ = std::make_unique<juce::FileChooser>(
+        "Export openZeta Soundbank Pack (.zip)",
+        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("openZeta_UserBanks.zip"),
+        "*.zip");
     fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
         [this](const juce::FileChooser& fc) {
             const auto f = fc.getResult();
             if (f == juce::File())
                 return;
-            juce::String msg;
-            proc_.exportCurrentBankFxb(f.withFileExtension(".fxb"), msg);
-            statusBanner_ = msg;
-            statusBannerTicks_ = 90;
+            if (proc_.exportUserBanksZip(f.withFileExtension(".zip"))) {
+                statusBanner_ = "Saved soundbank pack to " + f.getFileName();
+                statusBannerTicks_ = 90;
+            }
         });
 }
 

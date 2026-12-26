@@ -98,10 +98,25 @@ public:
     void loadInitPatch();
     void loadMutatedPatch(float amount01);
     void revertCurrentPatch();
-    bool saveCurrentPatchToUserBank(const juce::String& patchName, const juce::String& category, bool saveAsNew);
+    bool saveCurrentPatchToUserBank(const juce::String& patchName,
+                                    const juce::String& category,
+                                    bool saveAsNew,
+                                    const juce::String& preferredBankId = {});
+    void createUserBank(const juce::String& bankName);
+    void renameUserBank(const juce::String& bankId, const juce::String& newName);
+    void duplicateUserBank(const juce::String& bankId);
+    void deleteUserBank(const juce::String& bankId);
+    void renameUserPatch(const juce::String& bankId, int slotIndex, const juce::String& newName);
+    void duplicateUserPatch(const juce::String& bankId, int slotIndex);
+    void deleteUserPatch(const juce::String& bankId, int slotIndex);
+    void copyPatchToClipboard();
+    void pastePatchFromClipboard();
+    void rescanUserBanks();
     bool importPresetOrBankFile(const juce::File& file, juce::String& outMessage);
     bool exportCurrentBankFxb(const juce::File& file, juce::String& outMessage) const;
+    bool exportBankByIdFxb(const juce::String& bankId, const juce::File& file, juce::String& outMessage) const;
     bool exportCurrentPatchFxp(const juce::File& file, juce::String& outMessage) const;
+    bool exportUserBanksZip(const juce::File& zipFile) const;
     bool loadUserWavFile(int slot0to5, const juce::File& wavFile, juce::String& outMessage);
 
     // Suite toolbar actions
@@ -131,6 +146,7 @@ public:
     const suite::ExtendedSettings& extendedSettings() const noexcept { return settings_; }
     suite::ExtendedSettings& extendedSettings() noexcept { return settings_; }
     void saveDefaultSettings();
+    void syncPendingProgramChange();
 
     juce::File renderPreviewWavClip();
     juce::File renderPreviewMidiClip();
@@ -171,12 +187,17 @@ private:
         juce::String name;
         suite::BankKind kind = suite::BankKind::Factory;
         bool readOnly = true;
+        bool fromDiskScan = false;
         juce::File sourceFile;
         std::vector<zeta::ZetaPatch> patches;
+        std::vector<juce::File> patchFiles;
     };
 
     void initBanksAndDefaultPatch();
+    void scanDiskUserBanks();
     void rebuildPatchManager();
+    const StoredBank* findBank(const juce::String& id) const noexcept;
+    StoredBank* findBankMut(const juce::String& id) noexcept;
     void applyPatchOnMessageThread(const zeta::ZetaPatch& p, bool markClean, bool recordUndo);
     juce::MemoryBlock captureAbState() const;
     void restoreAbState(const juce::MemoryBlock& mb);
@@ -186,6 +207,7 @@ private:
     void updateHeldBitmaskRt(int note, bool down) noexcept;
     void publishSnapshotRt(const float* outL, const float* outR, int numSamples, float cpuPct) noexcept;
     juce::File appDataDir() const;
+    juce::File userBanksRoot() const;
 
     ProcessorOptions opts_;
     juce::AudioProcessorValueTreeState apvts_;
@@ -194,6 +216,7 @@ private:
 
     MidiCcMapping midiCc_;
     suite::ExtendedSettings settings_;
+    suite::TuningTable tuningTable_;
     suite::MtsEspClient mtsClient_;
     suite::PatchBankManager patchManager_;
     suite::AbCompareSlots abSlots_;
@@ -207,12 +230,16 @@ private:
     suite::SpscRing<UiCmd, 256> uiQueue_;
     suite::TripleBuffer<UiSnapshot> snapshotBuf_;
     suite::TripleBuffer<suite::RtSettings> rtSettingsBuf_;
+    suite::TripleBuffer<std::array<float, 128>> tuningBuf_;
+    std::atomic<bool> customTuningLoaded_{false};
 
     mutable std::mutex bankMutex_;
     std::vector<StoredBank> banks_;
     juce::String currentBankId_{"alan_m_bank_a"};
     int currentPatchIdx_ = 0;
     zeta::ZetaPatch basePatch_;
+    zeta::ZetaPatch clipboardPatch_;
+    bool hasClipboardPatch_ = false;
     std::vector<juce::String> registeredParamIds_;
 
     std::atomic<bool> suppressListener_{false};
@@ -220,18 +247,26 @@ private:
     std::atomic<bool> masterLocked_{false};
     std::atomic<bool> keyboardVisible_{true};
     std::atomic<int> activeTab_{0};
+    std::atomic<int> pendingBankMsb_{-1};
+    std::atomic<int> pendingBankLsb_{-1};
     std::atomic<int> pendingProgramChange_{-1};
 
     // Audio-thread state
     double sampleRate_ = 48000.0;
     uint64_t rtHeldLo_ = 0u;
     uint64_t rtHeldHi_ = 0u;
+    std::array<std::array<int8_t, 128>, 16> rtActiveNoteMap_{};
+    bool bypassReleased_ = false;
     int rtPitchBend14_ = 8192;
     int rtModWheel7_ = 0;
+    int rtBankMsb_ = 0;
+    int rtBankLsb_ = 0;
     bool rtSustain_ = false;
     bool showcaseFrozen_ = false;
     std::array<float, 256> rtScopeRing_{};
     int rtScopeWrite_ = 0;
+
+    void clearActiveNoteMapRt() noexcept;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenZetaProcessor)
 };

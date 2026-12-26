@@ -287,6 +287,87 @@ void testSuiteInvariantsSampleRatesBlockSizesAndUi(const juce::File& tmpDir) {
         testBtn.mouseUp(altDown);
         EXPECT_TRUE(clickCount == 0, "SUITE-039: Alt-click does not trigger ZetaActionButton");
     }
+
+    // Parameter formatting/parsing round-trip, Scale Lock mid-hold change, Mono bus & processBlockBypassed
+    {
+        int badParamFormats = 0;
+        for (auto* rawP : proc.getParameters()) {
+            auto* rp = dynamic_cast<juce::RangedAudioParameter*>(rawP);
+            if (rp == nullptr)
+                continue;
+            for (float n : {0.0f, 0.5f, 1.0f}) {
+                const juce::String txt = rp->getText(n, 64);
+                if (txt.isEmpty() || txt.contains("-0.0"))
+                    ++badParamFormats;
+                const float parsed = rp->getValueForText(txt);
+                if (!std::isfinite(parsed) || parsed < -0.001f || parsed > 1.001f)
+                    ++badParamFormats;
+            }
+        }
+        EXPECT_TRUE(badParamFormats == 0, "All 350 openZeta parameters format cleanly (no -0.0) and parse ValueFromString");
+
+        zeta_plugin::OpenZetaProcessor pScale(opts);
+        pScale.prepareToPlay(48000.0, 256);
+        pScale.loadInitPatch();
+        auto s = pScale.extendedSettings();
+        s.rt.scaleLockRoot = 0;
+        s.rt.scaleLockType = static_cast<int>(suite::ScaleLockType::Major);
+        pScale.applyExtendedSettings(s);
+
+        juce::AudioBuffer<float> buf(2, 256);
+        juce::MidiBuffer m;
+        m.addEvent(juce::MidiMessage::noteOn(1, 61, static_cast<juce::uint8>(110)), 0);
+        pScale.processBlock(buf, m);
+        EXPECT_TRUE(bufferRms(buf) > 0.005f, "Scale-locked NoteOn renders audio");
+
+        s.rt.scaleLockRoot = 3;
+        s.rt.scaleLockType = static_cast<int>(suite::ScaleLockType::MinorPentatonic);
+        pScale.applyExtendedSettings(s);
+
+        m.clear();
+        m.addEvent(juce::MidiMessage::noteOff(1, 61), 0);
+        buf.clear();
+        pScale.processBlock(buf, m);
+        EXPECT_TRUE(pScale.readUiSnapshot().heldNotesLo == 0u, "Scale Lock mid-hold change clears heldNotesLo immediately");
+        m.clear();
+        for (int b = 0; b < 180; ++b) {
+            buf.clear();
+            pScale.processBlock(buf, m);
+        }
+        EXPECT_TRUE(pScale.readUiSnapshot().activeVoices == 0, "Scale Lock mid-hold change releases voice with 0 stuck notes");
+
+        juce::AudioBuffer<float> monoBuf(1, 256);
+        m.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(110)), 0);
+        pScale.processBlock(monoBuf, m);
+        EXPECT_TRUE(bufferIsFinite(monoBuf) && bufferRms(monoBuf) > 0.005f, "Mono 1-channel bus folddown renders cleanly");
+
+        m.clear();
+        monoBuf.clear();
+        pScale.processBlockBypassed(monoBuf, m);
+        EXPECT_TRUE(bufferRms(monoBuf) == 0.0f && pScale.readUiSnapshot().heldNotesLo == 0u,
+                    "processBlockBypassed silences voices and clears heldNotesMask");
+
+        // Patch & Bank Management CRUD + Copy/Paste + Zip Pack Export
+        proc.createUserBank("Zeta Vault");
+        const auto createdBankId = proc.currentBankId();
+        EXPECT_TRUE(createdBankId != "alan_m_bank_a", "createUserBank creates and selects new user bank");
+        EXPECT_TRUE(proc.saveCurrentPatchToUserBank("LD Waveshaped", "Lead", true, createdBankId),
+                    "saveCurrentPatchToUserBank stores new patch into first empty slot of user bank");
+        EXPECT_TRUE(proc.currentPatchName() == "LD Waveshaped", "Saved patch name active");
+        proc.renameUserPatch(createdBankId, proc.currentPatchIndex(), "LD Waveshaped V2");
+        EXPECT_TRUE(proc.currentPatchName() == "LD Waveshaped V2", "renameUserPatch updates active and stored patch name");
+        proc.copyPatchToClipboard();
+        proc.loadInitPatch();
+        proc.pastePatchFromClipboard();
+        EXPECT_TRUE(proc.currentPatchName() == "LD Waveshaped V2", "copyPatchToClipboard / pastePatchFromClipboard round-trips");
+        proc.duplicateUserPatch(createdBankId, 1);
+        proc.duplicateUserBank(createdBankId);
+        const auto zipOut = tmpDir.getChildFile("zeta_pack.zip");
+        EXPECT_TRUE(proc.exportUserBanksZip(zipOut) && zipOut.existsAsFile() && zipOut.getSize() > 128,
+                    "exportUserBanksZip packages user banks and patch-db.json");
+        proc.renameUserBank(createdBankId, "Zeta Vault Renamed");
+        proc.deleteUserBank(proc.currentBankId());
+    }
 }
 
 } // namespace

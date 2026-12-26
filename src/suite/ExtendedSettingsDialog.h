@@ -43,6 +43,8 @@ struct ExtendedSettingsCapabilities
 {
     bool showQuality = true;
     bool showSafetyBuffer = true;
+    bool showTurboMidi = true;
+    bool showLimiterCeiling = true;
     bool showMulticore = true;
     bool showOpenGl = true;
     bool showAftertouchCurve = true;
@@ -52,6 +54,7 @@ struct ExtendedSettingsCapabilities
     bool showMacros = true;
     bool showTuningControls = true;
     bool showVoiceControls = true;
+    bool showVoicePriority = true;
     bool showVintageDrift = true;
     bool showVoiceSpread = true;
     bool showAuthenticDac = true;
@@ -125,7 +128,7 @@ public:
         g.drawRect(getLocalBounds().toFloat(), 1.5f);
         g.setColour(theme_.ink);
         g.setFont(juce::FontOptions(14.0f, juce::Font::bold));
-        g.drawText(pluginName_.toUpperCase() + " — EXTENDED SETTINGS", 12, 8, 380, 24, juce::Justification::centredLeft);
+        g.drawText(pluginName_.toUpperCase() + " - EXTENDED SETTINGS", 12, 8, 380, 24, juce::Justification::centredLeft);
     }
 
     void resized() override
@@ -186,13 +189,30 @@ private:
         }
         addCombo("Safety Limiter:", {"Off", "Soft Clip (0 smp)", "Brickwall (0 smp)", "Lookahead (64 smp)"},
                  settings_.rt.limiterMode, [this](int idx) { settings_.rt.limiterMode = idx; emitChange(); });
+        if (caps_.showLimiterCeiling) {
+            auto *cLbl = new juce::Label({}, "Limiter Ceiling (dB):");
+            cLbl->setBounds(12, y, 160, 22);
+            page->addAndMakeVisible(cLbl);
+            auto *cSld = new juce::Slider(juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight);
+            cSld->setRange(-12.0, 0.0, 0.1);
+            cSld->setValue(settings_.rt.limiterCeilingDb, juce::dontSendNotification);
+            cSld->setBounds(176, y, 160, 22);
+            cSld->onValueChange = [this, cSld]() {
+                settings_.rt.limiterCeilingDb = static_cast<float>(cSld->getValue());
+                emitChange();
+            };
+            page->addAndMakeVisible(cSld);
+            y += 28;
+        }
         if (caps_.showSafetyBuffer) {
             addCombo("HW Safety Buffer:", {"0 Blocks (Min Latency)", "1 Block", "2 Blocks"},
                      settings_.rt.safetyBufferBlocks, [this](int idx) { settings_.rt.safetyBufferBlocks = idx; emitChange(); });
         }
-        addToggle("Turbo MIDI (vs Authentic 31.25 kbps UART)", settings_.rt.turboMidi, [this](bool v) {
-            settings_.rt.turboMidi = v; emitChange();
-        });
+        if (caps_.showTurboMidi) {
+            addToggle("Turbo MIDI (vs Authentic 31.25 kbps UART)", settings_.rt.turboMidi, [this](bool v) {
+                settings_.rt.turboMidi = v; emitChange();
+            });
+        }
         if (caps_.showMulticore) {
             addToggle("CPU Multicore Processing", settings_.rt.multicoreEnabled, [this](bool v) {
                 settings_.rt.multicoreEnabled = v; emitChange();
@@ -469,12 +489,15 @@ private:
             y += 28;
         };
 
-        if (caps_.showVoiceControls) {
+        if (caps_.showVoiceControls && caps_.showVoicePriority) {
             addCombo("Voice Steal Priority:", {"Oldest", "Quietest", "Lowest", "Highest"}, settings_.rt.voiceStealPriority,
                      [this](int idx) { settings_.rt.voiceStealPriority = idx; emitChange(); });
             addCombo("Mono Note Priority:", {"Last", "Low", "High"}, settings_.rt.notePriority,
                      [this](int idx) { settings_.rt.notePriority = idx; emitChange(); });
         }
+        addCombo("Scale Lock Root:", {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"},
+                 std::clamp(settings_.rt.scaleLockRoot, 0, 11),
+                 [this](int idx) { settings_.rt.scaleLockRoot = idx; emitChange(); });
         addCombo("Scale Lock:", {"Off", "Major", "Minor", "Dorian", "Phrygian", "Lydian", "Mixolydian",
                                  "Pentatonic", "Minor Pent", "Harmonic Min", "Whole Tone", "Blues"},
                  settings_.rt.scaleLockType, [this](int idx) { settings_.rt.scaleLockType = idx; emitChange(); });

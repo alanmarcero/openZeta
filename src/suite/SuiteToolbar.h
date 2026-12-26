@@ -186,7 +186,7 @@ public:
 
     void setPatchDisplay(const juce::String &name, bool dirty)
     {
-        const juce::String label = (dirty ? "* " : "") + (name.isEmpty() ? juce::String("Init") : name) + "  v";
+        const juce::String label = (dirty ? "* " : "") + (name.isEmpty() ? juce::String("Init") : name);
         if (patchBtn_.getButtonText() != label)
             patchBtn_.setButtonText(label);
     }
@@ -440,7 +440,7 @@ private:
 
     // Right-click and Alt-click open parameter menus in the suite, so these controls ignore them.
     template <typename Control>
-    struct NoMenuClick final : Control
+    struct NoMenuClick : Control
     {
         using Control::Control;
         static bool isMenuClick(const juce::MouseEvent &e) { return e.mods.isPopupMenu() || e.mods.isAltDown(); }
@@ -456,7 +456,48 @@ private:
         bool menuGesture_ = false;
     };
 
-    NoMenuClick<juce::TextButton> prevBtn_{"<"}, patchBtn_{"Init  v"}, nextBtn_{">"};
+    struct PatchSelectorButton final : NoMenuClick<juce::TextButton>
+    {
+        using NoMenuClick<juce::TextButton>::NoMenuClick;
+
+        void paintButton(juce::Graphics &g, bool highlighted, bool down) override
+        {
+            const auto r = getLocalBounds().toFloat().reduced(0.5f);
+            auto bg = findColour(juce::TextButton::buttonColourId);
+            if (down)
+                bg = bg.darker(0.18f);
+            else if (highlighted)
+                bg = bg.brighter(0.10f);
+
+            g.setColour(bg);
+            g.fillRoundedRectangle(r, 3.0f);
+            const auto ink = findColour(juce::TextButton::textColourOffId);
+            g.setColour(ink.withAlpha(highlighted ? 0.34f : 0.20f));
+            g.drawRoundedRectangle(r, 3.0f, 1.0f);
+
+            const float arrowZoneW = 17.0f;
+            g.setColour(ink.withAlpha(0.14f));
+            g.drawVerticalLine(static_cast<int>(r.getRight() - arrowZoneW), r.getY() + 4.0f, r.getBottom() - 4.0f);
+
+            g.setColour(ink);
+            g.setFont(juce::FontOptions(12.0f, juce::Font::bold));
+            const auto textBounds = getLocalBounds().withTrimmedLeft(7).withTrimmedRight(static_cast<int>(arrowZoneW) + 3);
+            g.drawText(getButtonText(), textBounds, juce::Justification::centredLeft, true);
+
+            const float cx = r.getRight() - arrowZoneW * 0.5f;
+            const float cy = r.getCentreY() + 0.5f;
+            juce::Path chevron;
+            chevron.startNewSubPath(cx - 3.4f, cy - 1.6f);
+            chevron.lineTo(cx, cy + 2.2f);
+            chevron.lineTo(cx + 3.4f, cy - 1.6f);
+            g.setColour(ink.withAlpha(0.86f));
+            g.strokePath(chevron, juce::PathStrokeType(1.45f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+    };
+
+    NoMenuClick<juce::TextButton> prevBtn_{"<"};
+    PatchSelectorButton patchBtn_{"Init"};
+    NoMenuClick<juce::TextButton> nextBtn_{">"};
     NoMenuClick<juce::TextButton> undoBtn_{"<-"}, redoBtn_{"->"};
     NoMenuClick<juce::TextButton> abABtn_{"A"}, abBBtn_{"B"}, abCopyBtn_{"A>B"};
     NoMenuClick<juce::TextButton> panicBtn_{"PANIC"};

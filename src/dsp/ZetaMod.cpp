@@ -160,13 +160,13 @@ void ZetaEnvelope::buildPreviewCurve(const EgParams& p, float* outPts, int numPt
     if (outPts == nullptr || numPts < 8)
         return;
 
-    // Normalized visual widths so even fast millisecond stages remain legible on screen
-    const float wDly = 0.04f + 0.16f * std::clamp(p.delay, 0.0f, 1.0f);
-    const float wAtk = 0.05f + 0.22f * std::clamp(p.attack, 0.0f, 1.0f);
-    const float wSlp = (p.slopeTime > 0.005f) ? (0.04f + 0.18f * std::clamp(p.slopeTime, 0.0f, 1.0f)) : 0.0f;
-    const float wDec = 0.08f + 0.22f * std::clamp(p.decay, 0.0f, 1.0f);
-    const float wSus = 0.16f;
-    const float wRel = 0.06f + 0.22f * std::clamp(p.release, 0.0f, 1.0f);
+    // Proportional stage widths matching DSP thresholds (delay/slope <= 0.002f skip stage cleanly)
+    const float wDly = (p.delay > 0.002f) ? (0.025f + 0.16f * std::clamp(p.delay, 0.0f, 1.0f)) : 0.0f;
+    const float wAtk = 0.012f + 0.23f * std::clamp(p.attack, 0.0f, 1.0f);
+    const float wSlp = (p.slopeTime > 0.002f) ? (0.035f + 0.18f * std::clamp(p.slopeTime, 0.0f, 1.0f)) : 0.0f;
+    const float wDec = 0.055f + 0.23f * std::clamp(p.decay, 0.0f, 1.0f);
+    const float wSus = 0.18f;
+    const float wRel = 0.045f + 0.23f * std::clamp(p.release, 0.0f, 1.0f);
     const float totalW = wDly + wAtk + wSlp + wDec + wSus + wRel;
 
     const float slpLvl = (wSlp > 0.0f) ? std::clamp(p.slopeLevel, 0.0f, 1.0f) : 1.0f;
@@ -485,7 +485,7 @@ void ZetaModMatrix::evaluate(const std::array<ModRow, kNumModRows>& rows,
             out.fltSep[1] += modVal;
         } else if (d >= 24 && d <= 29) {
             out.oscPan[static_cast<size_t>(d - 24)] += modVal;
-        } else if (d == 30 || d == 33) {
+        } else if (d == 30) {
             // Main Voice Level (e.g. ON x Velocity -> Main Level)
             hasVoiceLevelRow = true;
             voiceLevelAccum += std::clamp(modVal, 0.0f, 1.5f);
@@ -493,6 +493,8 @@ void ZetaModMatrix::evaluate(const std::array<ModRow, kNumModRows>& rows,
             out.fltPan[0] += modVal;
         } else if (d == 32) {
             out.fltPan[1] += modVal;
+        } else if (d == 33) {
+            out.voicePan += modVal;
         } else if (d >= 34 && d <= 39) {
             out.oscBus[static_cast<size_t>(d - 34)] += modVal;
         } else if (d >= 40 && d <= 45) {
@@ -500,20 +502,20 @@ void ZetaModMatrix::evaluate(const std::array<ModRow, kNumModRows>& rows,
         } else if (d == 46) {
             for (int o = 0; o < kNumOscs; ++o)
                 out.oscSymmetry[static_cast<size_t>(o)] += modVal * 0.45f;
-        } else if (d >= 49 && d <= 54) {
-            out.oscSymmetry[static_cast<size_t>(d - 49)] += modVal * 0.45f;
-        } else if (d >= 47 && d <= 48) {
+        } else if (d >= 47 && d <= 54) {
             out.lfoSpeed[static_cast<size_t>(d - 47)] += modVal;
         } else if (d == 55) {
             out.fxDistDrive += modVal;
         } else if (d == 56) {
-            out.fxDelayMix += modVal;
+            out.fxModMix += modVal;
         } else if (d == 57) {
             out.fxModRate += modVal;
         } else if (d == 58) {
-            out.fxRevMix += modVal;
-        } else if (d == 59 || d == 60) {
+            out.fxDelayMix += modVal;
+        } else if (d == 59) {
             out.fxDelayFbk += modVal * 0.5f;
+        } else if (d == 60) {
+            out.fxDelayTone += modVal * 0.5f;
         } else if (d >= 61 && d <= 66) {
             out.oscWarp[static_cast<size_t>(d - 61)] += modVal;
         } else if (d == 67) {
@@ -521,14 +523,20 @@ void ZetaModMatrix::evaluate(const std::array<ModRow, kNumModRows>& rows,
                 out.oscWarp[static_cast<size_t>(o)] += modVal;
         } else if (d >= 68 && d <= 71) {
             out.oscSelfSync[static_cast<size_t>(d - 68)] += modVal;
-        } else if (d == 72 || d == 75) {
+        } else if (d == 72) {
             out.fxRevMix += modVal;
-        } else if (d == 73 || d == 74) {
+        } else if (d == 73) {
             out.fxRevSize += modVal * 0.5f;
+        } else if (d == 74) {
+            out.fxRevDamp += modVal * 0.5f;
+        } else if (d == 75) {
+            out.fxMasterMix += modVal;
         } else if (d == 76) {
             out.fxEqHigh += modVal;
-        } else if (d == 77 || d == 78) {
+        } else if (d == 77) {
             out.fxEqLow += modVal;
+        } else if (d == 78) {
+            out.fxCabMix += modVal;
         } else if (d >= 79 && d <= 81) {
             out.oscDrive[static_cast<size_t>(d - 79)] += modVal;
         } else if (d >= 82 && d <= 84) {

@@ -248,6 +248,8 @@ public:
             || exeLower.contains("lv2_helper")
             || exeLower == "auval"
             || exeLower == "auvaltool"
+            || exeLower == "qhost"
+            || exeLower.endsWith("shot")
             || exeLower.contains("pluginval")
             || exeLower.contains("vst3plugintesthost");
     }

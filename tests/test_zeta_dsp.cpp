@@ -301,9 +301,16 @@ void testSlopedEgMorphingLfoModMatrixAndEqSimulator() {
     for (size_t i = 0; i < 64; ++i) lfoDiff += std::abs(cycA[i] - cycB[i]);
     EXPECT_TRUE(lfoDiff > 8.0f, "Dual-wave LFO morph transitions cleanly from Wave 1 to Wave 2");
 
-    // 3. 16-Row Curved Mod Matrix
+    // 3. 16-Row Curved Mod Matrix (including Voice Pan, LFO 1..6 + Glb LFO 1..2 Speed, FX Mix/Tone/Damp/Cab, Filter 1/2 Level)
     std::array<zeta::ModRow, zeta::kNumModRows> rows{};
-    rows[0] = {32, true, 0.0f, 0.80f, 2, 7, 15};   // XY-X (Exp+) x ModWheel -> Filter 1 Cutoff
+    rows[0]  = {32, true, 0.0f,  0.80f, 2,  7, 15}; // XY-X (Exp+) x ModWheel -> Filter 1 Cutoff
+    rows[1]  = {32, true, 0.0f,  0.60f, 0,  0, 33}; // XY-X -> Voice Pan (must NOT touch mainLevel!)
+    rows[2]  = {32, true, 0.0f,  0.50f, 0,  0, 49}; // XY-X -> LFO 3 Speed (must NOT touch oscSymmetry!)
+    rows[3]  = {32, true, 0.0f,  0.40f, 0,  0, 53}; // XY-X -> Glb LFO 1 Speed
+    rows[4]  = {32, true, 0.0f,  0.30f, 0,  0, 56}; // XY-X -> Mod FX Mix
+    rows[5]  = {32, true, 0.0f,  0.35f, 0,  0, 58}; // XY-X -> Delay Mix
+    rows[6]  = {32, true, 0.0f,  0.25f, 0,  0, 78}; // XY-X -> Cab Sim Mix
+    rows[7]  = {32, true, 0.0f, -0.40f, 12, 0, 85}; // XY-X -> Filter 1 Level
     rows[15] = {33, true, 0.0f, -0.50f, 12, 0, 21}; // Row 16: XY-Y (Bipolar) -> Filter 1 Separation
 
     zeta::ModInputs minp{};
@@ -314,6 +321,11 @@ void testSlopedEgMorphingLfoModMatrixAndEqSimulator() {
     zeta::ZetaModMatrix::evaluate(rows, minp, mt);
     EXPECT_TRUE(mt.fltCutoff[0] > 0.10f && mt.fltCutoff[0] < 0.25f, "Curved Mod Matrix Row 1 applies Exp+ x ModWheel");
     EXPECT_TRUE(std::abs(mt.fltSep[0] - (-0.50f)) < 0.02f, "Curved Mod Matrix Row 16 applies bipolar Separation mod");
+    EXPECT_TRUE(mt.voicePan > 0.40f && std::abs(mt.voiceLevelScale - 1.0f) < 1e-6f, "Dest 33 modulates Voice Pan without leaking into Main Level");
+    EXPECT_TRUE(mt.lfoSpeed[2] > 0.35f && std::abs(mt.oscSymmetry[0]) < 1e-6f, "Dest 49 modulates LFO 3 Speed without leaking into Osc Symmetry");
+    EXPECT_TRUE(mt.lfoSpeed[6] > 0.25f, "Dest 53 modulates Global LFO 1 Speed");
+    EXPECT_TRUE(mt.fxModMix > 0.20f && mt.fxDelayMix > 0.24f && mt.fxCabMix > 0.15f, "Mod FX / Delay / Cab Sim Mix destinations route cleanly");
+    EXPECT_TRUE(mt.fltLevel[0] < -0.15f, "Dest 85 modulates Filter 1 Level");
 
     // 4. 7-Band Graphic EQ + 30-Curve Cabinet Simulator
     zeta::FxParams fx{};

@@ -412,15 +412,20 @@ void ZetaVerticalFader::paint(juce::Graphics& g) {
     g.setColour(accent_);
     g.fillRect(cap.getX() + 3.0f, thumbY - 0.8f, cap.getWidth() - 6.0f, 1.6f);
 
-    // Bottom percentage / dB readout
-    int dispPct = static_cast<int>(std::lround(norm * 100.0f));
-    juce::String txt = bipolar_
-        ? ((dispPct >= 50 ? "+" : "") + juce::String((dispPct - 50) * 2))
-        : juce::String(dispPct);
-    g.setColour(ZetaPalette::inkMuted.brighter(0.2f));
-    g.setFont(ZetaFonts::instance().mono(8.8f));
+    // Bottom formatted musical readout (dB, ms/s, %)
+    juce::String txt;
+    if (auto* p = apvts_.getParameter(paramId_)) {
+        txt = p->getCurrentValueAsText();
+    } else {
+        const int dispPct = static_cast<int>(std::lround(norm * 100.0f));
+        txt = bipolar_
+            ? ((dispPct >= 50 ? "+" : "") + juce::String((dispPct - 50) * 2) + "%")
+            : (juce::String(dispPct) + "%");
+    }
+    g.setColour(ZetaPalette::inkMuted.brighter(0.24f));
+    g.setFont(ZetaFonts::instance().mono(8.4f));
     g.drawText(txt, 0, static_cast<int>(b.getHeight() - botH), getWidth(), static_cast<int>(botH),
-               juce::Justification::centred, false);
+               juce::Justification::centred, true);
 }
 
 // ============================================================================
@@ -565,8 +570,10 @@ void ZetaParamCombo::rebuildItemsFromParameter() {
     } else if (auto* intParam = dynamic_cast<juce::AudioParameterInt*>(apvts_.getParameter(paramId_))) {
         const auto rng = intParam->getRange();
         int id = 1;
-        for (int v = rng.getStart(); v <= rng.getEnd(); ++v)
-            combo_.addItem(juce::String(v), id++);
+        for (int v = rng.getStart(); v <= rng.getEnd(); ++v) {
+            const float n = intParam->convertTo0to1(static_cast<float>(v));
+            combo_.addItem(static_cast<juce::RangedAudioParameter*>(intParam)->getText(n, 32), id++);
+        }
     }
 }
 
@@ -825,7 +832,7 @@ void ZetaEnvelopeScope::paint(juce::Graphics& g) {
     const auto r = getLocalBounds().toFloat();
     drawOledWell(g, r);
 
-    const auto plot = r.reduced(8.0f, 15.0f).withY(r.getY() + 14.0f);
+    const auto plot = r.reduced(8.0f, 17.0f).withY(r.getY() + 18.0f);
     juce::Path p, fill;
     const int n = static_cast<int>(curve_.size());
     for (int i = 0; i < n; ++i) {
@@ -847,6 +854,34 @@ void ZetaEnvelopeScope::paint(juce::Graphics& g) {
     g.fillPath(fill);
     g.setColour(ZetaPalette::amberBright);
     g.strokePath(p, juce::PathStrokeType(1.8f));
+
+    // Glowing stage breakpoint nodes matching buildPreviewCurve widths
+    {
+        const float wDly = (eg_.delay > 0.002f) ? (0.025f + 0.16f * std::clamp(eg_.delay, 0.0f, 1.0f)) : 0.0f;
+        const float wAtk = 0.012f + 0.23f * std::clamp(eg_.attack, 0.0f, 1.0f);
+        const float wSlp = (eg_.slopeTime > 0.002f) ? (0.035f + 0.18f * std::clamp(eg_.slopeTime, 0.0f, 1.0f)) : 0.0f;
+        const float wDec = 0.055f + 0.23f * std::clamp(eg_.decay, 0.0f, 1.0f);
+        const float wSus = 0.18f;
+        const float wRel = 0.045f + 0.23f * std::clamp(eg_.release, 0.0f, 1.0f);
+        const float tot  = std::max(1e-4f, wDly + wAtk + wSlp + wDec + wSus + wRel);
+        const float slpL = (wSlp > 0.0f) ? std::clamp(eg_.slopeLevel, 0.0f, 1.0f) : 1.0f;
+        const float susL = std::clamp(eg_.sustain, 0.0f, 1.0f);
+
+        auto drawNode = [&](float wx, float wy, juce::Colour nc) {
+            const float nx = plot.getX() + (wx / tot) * plot.getWidth();
+            const float ny = plot.getBottom() - wy * plot.getHeight();
+            g.setColour(nc.withAlpha(0.32f));
+            g.fillEllipse(nx - 4.5f, ny - 4.5f, 9.0f, 9.0f);
+            g.setColour(nc);
+            g.fillEllipse(nx - 2.3f, ny - 2.3f, 4.6f, 4.6f);
+        };
+        if (wDly > 0.0f) drawNode(wDly, 0.0f, ZetaPalette::cyanBright);
+        drawNode(wDly + wAtk, 1.0f, ZetaPalette::amberBright);
+        if (wSlp > 0.0f) drawNode(wDly + wAtk + wSlp, slpL, ZetaPalette::cyanBright);
+        drawNode(wDly + wAtk + wSlp + wDec, susL, ZetaPalette::emerald);
+        drawNode(wDly + wAtk + wSlp + wDec + wSus, susL, ZetaPalette::emerald);
+        drawNode(tot, 0.0f, ZetaPalette::amber);
+    }
 
     static constexpr const char* kNames[8] = {"EG 1", "EG 2", "EG 3", "EG 4", "EG 5", "EG 6", "AMP EG", "PITCH EG"};
     g.setColour(ZetaPalette::amber);

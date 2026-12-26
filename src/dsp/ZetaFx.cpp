@@ -390,7 +390,8 @@ void ZetaFxRack::process(float* left, float* right, int numSamples,
     // ------------------------------------------------------------------------
     // 2. 6-Voice Modulator (Mono / Stereo / 6-Voice Chorus, Flanger, Quad Phaser)
     // ------------------------------------------------------------------------
-    const float modMix = std::clamp(fx.modMix + globalFxMod.fxModMix, 0.0f, 1.0f);
+    const float masterMixMod = globalFxMod.fxMasterMix * 0.5f;
+    const float modMix = std::clamp(fx.modMix + globalFxMod.fxModMix + masterMixMod, 0.0f, 1.0f);
     if (fx.modMode > 0 && modMix > 0.002f && !modBufL_.empty()) {
         const float rateNorm = std::clamp(fx.modRate + globalFxMod.fxModRate, 0.0f, 1.0f);
         const float rateHz = 0.08f + 5.8f * rateNorm * rateNorm;
@@ -512,7 +513,7 @@ void ZetaFxRack::process(float* left, float* right, int numSamples,
     // 4. Stereo Tempo Delay
     // ------------------------------------------------------------------------
     const float dlyMixTarget = (fx.delayMode > 0)
-        ? std::clamp(fx.delayMix + globalFxMod.fxDelayMix, 0.0f, 1.0f)
+        ? std::clamp(fx.delayMix + globalFxMod.fxDelayMix + masterMixMod, 0.0f, 1.0f)
         : 0.0f;
     if (!dlyMixInit_) {
         dlyMixSmooth_ = dlyMixTarget;
@@ -532,7 +533,7 @@ void ZetaFxRack::process(float* left, float* right, int numSamples,
         const float smpL = std::clamp(secL * sr_, 4.0f, static_cast<float>(maxSmp));
         const float smpR = std::clamp(secR * sr_, 4.0f, static_cast<float>(maxSmp));
         const float fb = std::clamp(fx.delayFeedback + globalFxMod.fxDelayFbk, 0.0f, 0.90f);
-        const float lpAlpha = 0.08f + 0.88f * std::clamp(fx.delayHighCut, 0.0f, 1.0f);
+        const float lpAlpha = 0.08f + 0.88f * std::clamp(fx.delayHighCut + globalFxMod.fxDelayTone, 0.0f, 1.0f);
         const float hpAlpha = 0.002f + 0.16f * std::clamp(fx.delayLowCut, 0.0f, 1.0f);
         const int dSize = static_cast<int>(delayBufL_.size());
 
@@ -574,12 +575,12 @@ void ZetaFxRack::process(float* left, float* right, int numSamples,
     // ------------------------------------------------------------------------
     // 5. 4-Mode Stereo Reverb (Small Room, Mid Hall, Big Hall, Lush Plate)
     // ------------------------------------------------------------------------
-    const float revMix = std::clamp(fx.revMix + globalFxMod.fxRevMix, 0.0f, 1.0f);
+    const float revMix = std::clamp(fx.revMix + globalFxMod.fxRevMix + masterMixMod, 0.0f, 1.0f);
     if (fx.revMode > 0 && revMix > 0.002f && !revCombL_[0].empty()) {
         static constexpr float kModeSizeBase[5] = {0.7f, 0.66f, 0.76f, 0.84f, 0.80f};
         const float size01 = std::clamp(fx.revSize + globalFxMod.fxRevSize, 0.0f, 1.0f);
         const float fb = std::clamp(kModeSizeBase[std::clamp(fx.revMode, 1, 4)] + 0.14f * size01, 0.50f, 0.965f);
-        const float damp = std::clamp(0.12f + 0.78f * fx.revDamp, 0.05f, 0.92f);
+        const float damp = std::clamp(0.12f + 0.78f * std::clamp(fx.revDamp + globalFxMod.fxRevDamp, 0.0f, 1.0f), 0.05f, 0.92f);
         const float hpAlpha = 0.002f + 0.12f * std::clamp(fx.revLowCut, 0.0f, 1.0f);
 
         for (int i = 0; i < numSamples; ++i) {
@@ -652,11 +653,15 @@ void ZetaFxRack::process(float* left, float* right, int numSamples,
                         bq.processStereo(l, r);
                 }
                 if (fx.cabSim > 0) {
+                    const float cabMix = std::clamp(1.0f + globalFxMod.fxCabMix, 0.0f, 1.0f);
+                    float cabL = l;
+                    float cabR = r;
                     for (auto& bq : simBiquads_)
-                        bq.processStereo(l, r);
-                    // Subtle stereo cabinet air width & speaker cone saturation
-                    l = fastTanh(l * 1.15f);
-                    r = fastTanh(r * 1.15f);
+                        bq.processStereo(cabL, cabR);
+                    cabL = fastTanh(cabL * 1.15f);
+                    cabR = fastTanh(cabR * 1.15f);
+                    l = l + cabMix * (cabL - l);
+                    r = r + cabMix * (cabR - r);
                 }
                 left[i]  = l;
                 right[i] = r;

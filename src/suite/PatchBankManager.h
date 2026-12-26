@@ -73,26 +73,27 @@ inline juce::String mapNativeCategoryToStandard(const juce::String &nativeCat, c
             || lc.contains("ep") || lc.startsWith("ky ") || lc.startsWith("or ") || lc.startsWith("pi "))
             return "Keys";
         if (lc.contains("pluck") || lc.contains("guitar") || lc.contains("harp") || lc.contains("bell")
-            || lc.contains("mallet") || lc.startsWith("pl ") || lc.startsWith("gt ") || lc.startsWith("bl "))
+            || lc.contains("mallet") || lc.startsWith("pl ") || lc.startsWith("plk ") || lc.startsWith("gt ")
+            || lc.startsWith("bl "))
             return "Pluck";
         if (lc.contains("brass") || lc.contains("horn") || lc.contains("wood") || lc.contains("reed")
             || lc.contains("wind") || lc.startsWith("br "))
             return "Brass";
         if (lc.contains("string") || lc.contains("choir") || lc.contains("vox") || lc.contains("orch")
-            || lc.startsWith("st "))
+            || lc.startsWith("st ") || lc.startsWith("ch "))
             return "Strings";
         if (lc.contains("arp") || lc.contains("seq") || lc.contains("rhythm") || lc.contains("pulse")
-            || lc.startsWith("ar ") || lc.startsWith("sq "))
+            || lc.startsWith("ar ") || lc.startsWith("arp ") || lc.startsWith("gat ") || lc.startsWith("sq "))
             return "Arp/Seq";
         if (lc.contains("fx") || lc.contains("sfx") || lc.contains("noise") || lc.contains("hit")
-            || lc.contains("modular"))
+            || lc.contains("modular") || lc.startsWith("fx "))
             return "FX";
         if (lc.contains("kit")) return "Kit";
         if (lc.contains("drum") || lc.contains("perc") || lc.contains("kick") || lc.contains("clap")
             || lc.contains("hat") || lc.contains("snare") || lc.contains("tom") || lc.startsWith("dr "))
             return "Percussion/Drum";
         if (lc.contains("mono")) return "Lead";
-        if (lc.contains("poly") || lc.contains("stab")) return "Keys";
+        if (lc.contains("poly") || lc.contains("stab") || lc.startsWith("sy ")) return "Keys";
         return {};
     };
     const auto byCat = classify(nativeCat);
@@ -541,6 +542,63 @@ public:
             return true;
         }
         return false;
+    }
+
+    bool removeFromPlaylistByUri(const juce::String &playlistId, const juce::String &patchUri)
+    {
+        for (auto &pl : playlists_) {
+            if (pl.id != playlistId)
+                continue;
+            const auto before = pl.entries.size();
+            pl.entries.erase(std::remove_if(pl.entries.begin(), pl.entries.end(),
+                                            [&](const PlaylistEntry &e) { return e.patchUri == patchUri; }),
+                             pl.entries.end());
+            if (pl.entries.size() == before)
+                return false;
+            saveDatabase();
+            return true;
+        }
+        return false;
+    }
+
+    // Build a portable .zip soundbank pack from disk files and/or in-memory serialized banks.
+    static bool writeZipPack(const juce::File &destZip,
+                             const std::vector<std::pair<juce::String, juce::File>> &diskFiles,
+                             const std::vector<std::pair<juce::String, juce::MemoryBlock>> &memFiles = {})
+    {
+        if (destZip == juce::File())
+            return false;
+        destZip.getParentDirectory().createDirectory();
+
+        juce::ZipFile::Builder builder;
+        std::vector<std::unique_ptr<juce::MemoryInputStream>> keepAliveStreams;
+        keepAliveStreams.reserve(memFiles.size());
+
+        int added = 0;
+        for (const auto &kv : diskFiles) {
+            if (kv.second.existsAsFile()) {
+                builder.addFile(kv.second, 6, kv.first.isNotEmpty() ? kv.first : kv.second.getFileName());
+                ++added;
+            }
+        }
+        for (const auto &kv : memFiles) {
+            if (kv.first.isEmpty() || kv.second.getSize() == 0u)
+                continue;
+            auto stream = std::make_unique<juce::MemoryInputStream>(kv.second, false);
+            builder.addEntry(stream.release(), 6, kv.first, juce::Time::getCurrentTime());
+            ++added;
+        }
+        if (added == 0)
+            return false;
+
+        juce::TemporaryFile tmp(destZip);
+        {
+            juce::FileOutputStream fos(tmp.getFile());
+            if (!fos.openedOk() || !builder.writeToStream(fos, nullptr))
+                return false;
+            fos.flush();
+        }
+        return tmp.overwriteTargetFileWithTemporary();
     }
 
     juce::String resolvePlaylistProgramChange(const juce::String &playlistId, int pcNumber) const

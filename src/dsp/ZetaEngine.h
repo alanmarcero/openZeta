@@ -34,6 +34,10 @@ public:
     const suite::AnalogUnisonEnsemble::Params& unisonParams() const noexcept { return unisonParams_; }
 
     void setTuningA4Hz(float a4Hz) noexcept { a4Hz_ = std::clamp(a4Hz, 400.0f, 480.0f); }
+    void setTuningTable(const std::array<float, 128>& midiNoteTable, bool useCustomTable) noexcept {
+        tuningNotes_ = midiNoteTable;
+        useCustomTuning_ = useCustomTable;
+    }
 
     // MIDI event handlers (safe to call on 0-sample blocks per SUITE-007!)
     void noteOn(int midiNote, int velocity) noexcept;
@@ -43,6 +47,7 @@ public:
     void setModWheel(float norm01) noexcept;       // 0..1
     void setAftertouch(float norm01) noexcept;     // 0..1
     void setBreath(float norm01) noexcept;         // 0..1
+    void setFoot(float norm01) noexcept { foot_ = std::clamp(norm01, 0.0f, 1.0f); }
     void setExpression(float norm01) noexcept;     // 0..1
     void allNotesOff() noexcept;                   // CC 123 (triggers release)
     void allSoundOff() noexcept;                   // CC 120 (immediate silence)
@@ -113,7 +118,11 @@ private:
     float modWheel_ = 0.0f;
     float aftertouch_ = 0.0f;
     float breath_ = 0.0f;
+    float foot_ = 0.0f;
     float expression_ = 1.0f;
+    std::array<float, kNumGlobalLfos> globalLfoSpeedMod_{};
+    std::array<float, 128> tuningNotes_{};
+    bool useCustomTuning_ = false;
     float lastMonoNote_ = 60.0f;
     bool hasLastMonoNote_ = false;
     float altToggle_ = 1.0f;

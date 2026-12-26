@@ -21,8 +21,8 @@ class OpenZetaEditor final : public juce::AudioProcessorEditor,
                              private juce::Timer {
 public:
     static constexpr int kLogicalW = 1240;
-    static constexpr int kLogicalHWithKeys = 820;
-    static constexpr int kLogicalHNoKeys   = 720;
+    static constexpr int kLogicalHWithKeys = 836;
+    static constexpr int kLogicalHNoKeys   = 740;
 
     explicit OpenZetaEditor(OpenZetaProcessor& processor);
     ~OpenZetaEditor() override;
@@ -96,8 +96,11 @@ private:
     void resetCurrentOscShapers();
     void flattenGraphicEq();
     void promptImportBankFile();
-    void promptExportBankFxb();
+    void promptExportFxbOrFxpMenu();
+    void promptExportBankFxb(bool exportWholeBank = true, const juce::String& bankId = {});
+    void promptExportZipPack();
     void promptLoadUserWav();
+    void updateHoverBarFromCursor();
     int currentLogicalHeight() const noexcept;
 
     OpenZetaProcessor& proc_;
@@ -105,10 +108,14 @@ private:
 
     StageComponent stage_{*this};
     std::unique_ptr<suite::SuiteToolbar> toolbar_;
+    suite::HoverInfoBar hoverBar_;
 
     // Header Global Controls
     std::unique_ptr<zeta_ui::ZetaParamCombo> polyModeCombo_;
+    std::unique_ptr<zeta_ui::ZetaRotaryKnob> maxVoicesKnob_;
     std::unique_ptr<zeta_ui::ZetaRotaryKnob> glideKnob_;
+    std::unique_ptr<zeta_ui::ZetaRotaryKnob> bendUpKnob_;
+    std::unique_ptr<zeta_ui::ZetaRotaryKnob> bendDownKnob_;
     std::unique_ptr<zeta_ui::ZetaRotaryKnob> mainLvlKnob_;
     std::unique_ptr<zeta_ui::ZetaActionButton> importFxbBtn_;
     std::unique_ptr<zeta_ui::ZetaActionButton> loadWavBtn_;

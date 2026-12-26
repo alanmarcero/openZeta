@@ -71,6 +71,10 @@ public:
         std::function<void(const juce::String &sourceIdOrPath)> onRemoveExternalSource;
         std::function<void(const juce::String &bankId, int msb, int lsb)> onMidiBankChanged;
         std::function<void(const juce::File &path)> onRevealPath;
+        std::function<void(const PatchRecord &rec, const juce::String &newName)> onRenameUserPatch;
+        std::function<void(const PatchRecord &rec)> onDuplicateUserPatch;
+        std::function<void(const PatchRecord &rec)> onDeleteUserPatch;
+        std::function<void(const juce::String &bankId)> onExportBank;
     };
 
     PatchBrowserComponent(PatchBankManager &manager, Callbacks cb)
@@ -337,6 +341,33 @@ public:
             importBankBtn_.setTooltip(tooltip);
         importBankBtn_.setVisible(showImportCta_);
         resized();
+    }
+
+    void setExportButtonLabels(const juce::String &primaryLabel,
+                               const juce::String &primaryTip = {},
+                               const juce::String &zipLabel = "Exp .zip",
+                               const juce::String &zipTip = {})
+    {
+        if (primaryLabel.isNotEmpty())
+            exportSyxBtn_.setButtonText(primaryLabel);
+        if (primaryTip.isNotEmpty())
+            exportSyxBtn_.setTooltip(primaryTip);
+        if (zipLabel.isNotEmpty())
+            exportZipBtn_.setButtonText(zipLabel);
+        if (zipTip.isNotEmpty())
+            exportZipBtn_.setTooltip(zipTip);
+    }
+
+    juce::File selectedUserBankFolder() const noexcept
+    {
+        const auto *b = selectedUserBank();
+        return (b != nullptr && b->folderPath.isDirectory()) ? b->folderPath : juce::File();
+    }
+
+    juce::String selectedUserBankId() const
+    {
+        const auto *b = selectedUserBank();
+        return (b != nullptr) ? b->id : juce::String{};
     }
 
     void setCurrentPatchUri(const juce::String &uri, bool dirty)
@@ -841,15 +872,23 @@ private:
             const bool isOff = item.label.startsWith("[OFF]");
             menu.addItem(2, isOff ? "Include Source" : "Exclude Source (keep files)");
             menu.addItem(3, "Remove Source (keep files)");
+        } else if (item.kind == BankNavRow::Kind::Playlist) {
+            menu.addItem(9, "Rename Setlist...");
+            menu.addItem(10, "Delete Setlist");
         } else if (item.kind == BankNavRow::Kind::Bank) {
             menu.addItem(4, "Assign MIDI Bank (CC0 / CC32)...");
             if (manager_.midiBankAssignmentFor(item.id).first >= 0)
                 menu.addItem(5, "Clear MIDI Bank Assignment");
+            if (cb_.onExportBank)
+                menu.addItem(11, "Export This Bank...");
             if (selectedUserBank() != nullptr) {
                 menu.addSeparator();
                 if (cb_.onRenameUserBank) menu.addItem(6, "Rename Bank...");
                 if (cb_.onDuplicateUserBank) menu.addItem(7, "Duplicate Bank");
                 if (cb_.onDeleteUserBank) menu.addItem(8, "Delete Bank");
+            } else if (cb_.onDuplicateUserBank) {
+                menu.addSeparator();
+                menu.addItem(12, "Copy Bank to User Banks");
             }
         }
         if (menu.getNumItems() == 0)
@@ -873,6 +912,18 @@ private:
                                } else if (res == 6) safe->promptRenameBank();
                                else if (res == 7) safe->duplicateSelectedBank();
                                else if (res == 8) safe->deleteSelectedBank();
+                               else if (res == 9) safe->promptRenamePlaylist(item.id, item.label);
+                               else if (res == 10) {
+                                   safe->manager_.deletePlaylist(item.id);
+                                   if (safe->filter_.playlistId == item.id)
+                                       safe->filter_.playlistId.clear();
+                                   safe->reload();
+                               } else if (res == 11 && safe->cb_.onExportBank) {
+                                   safe->cb_.onExportBank(item.id);
+                               } else if (res == 12 && safe->cb_.onDuplicateUserBank) {
+                                   safe->cb_.onDuplicateUserBank(item.id);
+                                   safe->reload();
+                               }
                            });
     }
 
@@ -939,7 +990,8 @@ private:
 
         g.setColour(theme_.ink);
         g.setFont(juce::FontOptions(12.0f, isCurrent ? juce::Font::bold : juce::Font::plain));
-        const juce::String disp = (isCurrent && currentDirty_ ? "* " : "") + p.name;
+        const bool isDefault = (manager_.defaultPatchUri() == p.uri);
+        const juce::String disp = (isCurrent && currentDirty_ ? "* " : "") + p.name + (isDefault ? " [DEF]" : "");
         g.drawText(disp, 26, 0, nameW, h, juce::Justification::centredLeft, true);
 
         if (bankW > 0) {
@@ -964,6 +1016,12 @@ private:
         selectedPatch_ = filtered_[static_cast<size_t>(row)];
         populateInspector(selectedPatch_);
 
+        if (e.mods.isPopupMenu() || e.mods.isAltDown()) {
+            patchList_.selectRow(row);
+            showPatchRowContextMenu(selectedPatch_);
+            return;
+        }
+
         if (e.x < 24) {
             manager_.toggleFavorite(selectedPatch_.uri);
             refreshFilteredList();
@@ -974,6 +1032,141 @@ private:
         manager_.recordRecent(selectedPatch_.uri);
         if (auditionBtn_.getToggleState() && cb_.onAutoAudition)
             cb_.onAutoAudition();
+    }
+
+    void showPatchRowContextMenu(const PatchRecord &rec)
+    {
+        const auto meta = manager_.metadataFor(rec.uri);
+        const bool isDefault = (manager_.defaultPatchUri() == rec.uri);
+
+        juce::PopupMenu menu;
+        menu.addItem(1, "Load Patch");
+        menu.addItem(2, meta.favorite ? "Unstar Favorite" : "Star Favorite");
+        menu.addItem(3, isDefault ? "Clear Startup Default Patch" : "Set as Startup Default Patch");
+
+        juce::PopupMenu setlistMenu;
+        const auto &pls = manager_.playlists();
+        for (size_t i = 0; i < pls.size() && i < 64; ++i)
+            setlistMenu.addItem(100 + static_cast<int>(i), pls[i].name);
+        setlistMenu.addSeparator();
+        setlistMenu.addItem(99, "+ New Setlist...");
+        menu.addSubMenu("Add to Setlist", setlistMenu);
+
+        if (filter_.playlistId.isNotEmpty())
+            menu.addItem(4, "Remove from Active Setlist");
+
+        if (cb_.onCopyPatch || cb_.onPastePatch) {
+            menu.addSeparator();
+            if (cb_.onCopyPatch)  menu.addItem(5, "Copy Patch");
+            if (cb_.onPastePatch) menu.addItem(6, "Paste Patch");
+        }
+
+        if (!rec.readOnly && (cb_.onRenameUserPatch || cb_.onDuplicateUserPatch || cb_.onDeleteUserPatch)) {
+            menu.addSeparator();
+            if (cb_.onRenameUserPatch)    menu.addItem(7, "Rename Patch...");
+            if (cb_.onDuplicateUserPatch) menu.addItem(8, "Duplicate Patch in Bank");
+            if (cb_.onDeleteUserPatch)    menu.addItem(9, "Delete / Clear Patch Slot");
+        }
+
+        if (rec.sourceFile != juce::File() && rec.sourceFile.exists()) {
+            menu.addSeparator();
+            menu.addItem(10, "Reveal Bank File in Explorer / Finder");
+        }
+
+        menu.showMenuAsync(juce::PopupMenu::Options{},
+            [safe = juce::Component::SafePointer<PatchBrowserComponent>(this), rec, isDefault](int res) {
+                if (safe == nullptr || res == 0)
+                    return;
+                if (res == 1) {
+                    if (safe->cb_.onLoadPatch) safe->cb_.onLoadPatch(rec);
+                    safe->manager_.recordRecent(rec.uri);
+                } else if (res == 2) {
+                    safe->manager_.toggleFavorite(rec.uri);
+                    safe->refreshFilteredList();
+                } else if (res == 3) {
+                    safe->manager_.setDefaultPatchUri(isDefault ? juce::String{} : rec.uri);
+                    safe->refreshFilteredList();
+                } else if (res == 4 && safe->filter_.playlistId.isNotEmpty()) {
+                    safe->manager_.removeFromPlaylistByUri(safe->filter_.playlistId, rec.uri);
+                    safe->reload();
+                } else if (res == 5 && safe->cb_.onCopyPatch) {
+                    if (safe->cb_.onLoadPatch) safe->cb_.onLoadPatch(rec);
+                    safe->cb_.onCopyPatch();
+                } else if (res == 6 && safe->cb_.onPastePatch) {
+                    if (safe->cb_.onLoadPatch) safe->cb_.onLoadPatch(rec);
+                    safe->cb_.onPastePatch();
+                } else if (res == 7 && safe->cb_.onRenameUserPatch) {
+                    safe->promptRenameUserPatch(rec);
+                } else if (res == 8 && safe->cb_.onDuplicateUserPatch) {
+                    safe->cb_.onDuplicateUserPatch(rec);
+                    safe->reload();
+                } else if (res == 9 && safe->cb_.onDeleteUserPatch) {
+                    safe->cb_.onDeleteUserPatch(rec);
+                    safe->reload();
+                } else if (res == 10 && rec.sourceFile.exists()) {
+                    if (safe->cb_.onRevealPath) safe->cb_.onRevealPath(rec.sourceFile);
+                    else rec.sourceFile.revealToUser();
+                } else if (res == 99) {
+                    const auto plId = safe->manager_.createPlaylist("Live Set " + juce::String(static_cast<int>(safe->manager_.playlists().size()) + 1));
+                    safe->manager_.addToPlaylist(plId, rec.uri, -1);
+                    safe->rebuildBankRows();
+                } else if (res >= 100 && res < 164) {
+                    const size_t idx = static_cast<size_t>(res - 100);
+                    if (idx < safe->manager_.playlists().size()) {
+                        safe->manager_.addToPlaylist(safe->manager_.playlists()[idx].id, rec.uri, -1);
+                        safe->rebuildBankRows();
+                    }
+                }
+            });
+    }
+
+    void promptRenameUserPatch(const PatchRecord &rec)
+    {
+        if (!cb_.onRenameUserPatch)
+            return;
+        auto *aw = new juce::AlertWindow("Rename Patch", "Enter new name for patch:",
+                                         juce::MessageBoxIconType::NoIcon, this);
+        aw->addTextEditor("name", rec.name, "Patch Name:");
+        aw->addButton("Rename", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        aw->enterModalState(true, juce::ModalCallbackFunction::create([rec,
+            safeAw = juce::Component::SafePointer<juce::AlertWindow>(aw),
+            safe = juce::Component::SafePointer<PatchBrowserComponent>(this)](int res) {
+            if (res != 1 || safe == nullptr || safeAw == nullptr || !safe->cb_.onRenameUserPatch)
+                return;
+            const auto name = safeAw->getTextEditorContents("name").trim();
+            if (name.isEmpty())
+                return;
+            safe->cb_.onRenameUserPatch(rec, name);
+            safe->reload();
+        }), true);
+    }
+
+    void promptRenamePlaylist(const juce::String &playlistId, const juce::String &curLabel)
+    {
+        juce::String base = curLabel;
+        if (base.startsWith("[LIST] "))
+            base = base.substring(7);
+        const int paren = base.lastIndexOfChar('(');
+        if (paren > 0)
+            base = base.substring(0, paren).trim();
+
+        auto *aw = new juce::AlertWindow("Rename Setlist", "Enter new name for stage setlist:",
+                                         juce::MessageBoxIconType::NoIcon, this);
+        aw->addTextEditor("name", base, "Setlist Name:");
+        aw->addButton("Rename", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        aw->enterModalState(true, juce::ModalCallbackFunction::create([playlistId,
+            safeAw = juce::Component::SafePointer<juce::AlertWindow>(aw),
+            safe = juce::Component::SafePointer<PatchBrowserComponent>(this)](int res) {
+            if (res != 1 || safe == nullptr || safeAw == nullptr)
+                return;
+            const auto name = safeAw->getTextEditorContents("name").trim();
+            if (name.isEmpty())
+                return;
+            safe->manager_.renamePlaylist(playlistId, name);
+            safe->rebuildBankRows();
+        }), true);
     }
 
     void listBoxItemDoubleClicked(int row, const juce::MouseEvent &) override
@@ -1116,7 +1309,7 @@ private:
         aw->addTextEditor("lsb", cur.second >= 0 ? juce::String(cur.second) : "0", "LSB (CC32, 0-127):");
         aw->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
         aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-        aw->enterModalState(true, juce::ModalCallbackFunction::create([this, bankId,
+        aw->enterModalState(true, juce::ModalCallbackFunction::create([bankId,
             safeAw = juce::Component::SafePointer<juce::AlertWindow>(aw),
             safe = juce::Component::SafePointer<PatchBrowserComponent>(this)](int res) {
             if (res != 1 || safe == nullptr || safeAw == nullptr)
@@ -1170,16 +1363,16 @@ private:
         aw->addTextEditor("name", bank->name, "Name:");
         aw->addButton("Rename", 1, juce::KeyPress(juce::KeyPress::returnKey));
         aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-        aw->enterModalState(true, juce::ModalCallbackFunction::create([this, bankId,
+        aw->enterModalState(true, juce::ModalCallbackFunction::create([bankId,
             safeAw = juce::Component::SafePointer<juce::AlertWindow>(aw),
             safe = juce::Component::SafePointer<PatchBrowserComponent>(this)](int res) {
-            if (res != 1 || safe == nullptr || safeAw == nullptr || !cb_.onRenameUserBank)
+            if (res != 1 || safe == nullptr || safeAw == nullptr || !safe->cb_.onRenameUserBank)
                 return;
             const auto name = safeAw->getTextEditorContents("name").trim();
             if (name.isEmpty())
                 return;
-            cb_.onRenameUserBank(bankId, name);
-            reload();
+            safe->cb_.onRenameUserBank(bankId, name);
+            safe->reload();
         }), true);
     }
 
