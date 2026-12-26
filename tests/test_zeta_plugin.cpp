@@ -317,6 +317,52 @@ void testSuiteInvariantsSampleRatesBlockSizesAndUi(const juce::File& tmpDir) {
         testBtn.mouseDrag(altDrag);
         testBtn.mouseUp(altDrag);
         EXPECT_TRUE(clickCount == 0, "SUITE-039: Alt-click + drag does not trigger ZetaActionButton");
+
+        // DM12-NEW-2: Keybed right-button mouseUp must not release held left-click note,
+        // and dragging off-bounds must immediately send Note-Off!
+        {
+            auto& deck = ed->performanceDeck();
+            juce::AudioBuffer<float> kbBuf(2, 128);
+            juce::MidiBuffer kbMidi;
+            const juce::Point<float> keyPt(220.0f, 60.0f);
+            const juce::MouseEvent lDown(src, keyPt, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),
+                                         1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &deck, &deck, juce::Time::getCurrentTime(),
+                                         keyPt, juce::Time::getCurrentTime(), 1, false);
+            deck.mouseDown(lDown);
+            proc.processBlock(kbBuf, kbMidi);
+            EXPECT_TRUE(proc.readUiSnapshot().heldNotesLo != 0u || proc.readUiSnapshot().heldNotesHi != 0u,
+                        "DM12-NEW-2: Left-click on ZetaPerformanceDeck triggers Note-On");
+
+            const juce::MouseEvent rDown(src, keyPt, juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier),
+                                         1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &deck, &deck, juce::Time::getCurrentTime(),
+                                         keyPt, juce::Time::getCurrentTime(), 1, false);
+            deck.mouseDown(rDown);
+            deck.mouseUp(rDown);
+            proc.processBlock(kbBuf, kbMidi);
+            EXPECT_TRUE(proc.readUiSnapshot().heldNotesLo != 0u || proc.readUiSnapshot().heldNotesHi != 0u,
+                        "DM12-NEW-2: Right-button mouseUp does not prematurely release held left-click keybed note");
+
+            const juce::MouseEvent dragOff(src, {220.0f, -20.0f}, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),
+                                           1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &deck, &deck, juce::Time::getCurrentTime(),
+                                           keyPt, juce::Time::getCurrentTime(), 1, true);
+            deck.mouseDrag(dragOff);
+            proc.processBlock(kbBuf, kbMidi);
+            EXPECT_TRUE(proc.readUiSnapshot().heldNotesLo == 0u && proc.readUiSnapshot().heldNotesHi == 0u,
+                        "DM12-NEW-2: Dragging off ZetaPerformanceDeck keybed immediately sends Note-Off");
+            deck.mouseUp(dragOff);
+        }
+
+        // Cmd+Z must not undo synth parameters while Patch Browser overlay is open
+        if (auto* cutP = proc.apvts().getParameter("flt1_cutoff")) {
+            proc.pushUndoSnapshot("pre_cut");
+            cutP->setValueNotifyingHost(0.25f);
+            proc.pushUndoSnapshot("post_cut");
+            ed->openPatchBrowser();
+            const bool handled = ed->keyPressed(juce::KeyPress('z', juce::ModifierKeys::commandModifier, 'z'));
+            EXPECT_TRUE(!handled && std::abs(cutP->getValue() - 0.25f) < 0.01f,
+                        "Cmd+Z does not trigger synth parameter undo while Patch Browser is open");
+            ed->closePatchBrowser();
+        }
     }
 
     // Parameter formatting/parsing round-trip, Scale Lock mid-hold change, Mono bus & processBlockBypassed

@@ -128,6 +128,11 @@ public:
         repaint();
     }
 
+    void setActiveTabIndex(int idx)
+    {
+        tabs_.setCurrentTabIndex(idx, false);
+    }
+
     void paint(juce::Graphics &g) override
     {
         g.fillAll(theme_.bg.withAlpha(0.98f));
@@ -622,7 +627,8 @@ private:
         if (hwInfo_.isHardwareEmulator) {
             const int rx = 360;
             auto *romHdr = new juce::Label({}, "Hardware ROM / Firmware / NVRAM Manager");
-            romHdr->setBounds(rx, 10, 340, 22);
+            romHdr->setFont(juce::FontOptions(13.5f, juce::Font::bold));
+            romHdr->setBounds(rx, 10, 420, 22);
             page->addAndMakeVisible(romHdr);
 
             const juce::String details =
@@ -633,21 +639,23 @@ private:
                 "SHA-256: " + hwInfo_.sha256 + "\n"
                 "Telemetry: " + hwInfo_.dspTelemetry;
             auto *romLbl = new juce::Label({}, details);
-            romLbl->setBounds(rx, 36, 350, 140);
+            romLbl->setFont(juce::FontOptions(12.5f));
+            romLbl->setJustificationType(juce::Justification::topLeft);
+            romLbl->setBounds(rx, 36, 540, 204);
             page->addAndMakeVisible(romLbl);
 
             auto *brBtn = new NoMenuClick<juce::TextButton>("Load ROM...");
-            brBtn->setBounds(rx, 184, 105, 24);
+            brBtn->setBounds(rx, 248, 105, 24);
             brBtn->onClick = [this]() { if (hwInfo_.onBrowseRom) hwInfo_.onBrowseRom(); };
             page->addAndMakeVisible(brBtn);
 
             auto *bkBtn = new NoMenuClick<juce::TextButton>("Backup NVRAM");
-            bkBtn->setBounds(rx + 112, 184, 112, 24);
+            bkBtn->setBounds(rx + 112, 248, 112, 24);
             bkBtn->onClick = [this]() { if (hwInfo_.onBackupNvram) hwInfo_.onBackupNvram(); };
             page->addAndMakeVisible(bkBtn);
 
             auto *rsBtn = new NoMenuClick<juce::TextButton>("Restore NVRAM");
-            rsBtn->setBounds(rx + 230, 184, 112, 24);
+            rsBtn->setBounds(rx + 230, 248, 112, 24);
             rsBtn->onClick = [this]() { if (hwInfo_.onRestoreNvram) hwInfo_.onRestoreNvram(); };
             page->addAndMakeVisible(rsBtn);
         }
@@ -730,8 +738,8 @@ private:
             "- Right-click or Alt-click any control for Lock Param, Wiggle MIDI Learn, CC Assignment, Value list, Reset, Direct Numeric Entry, and Copy/Paste Value.\n"
             "- Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z: Undo / Redo coalesced parameter gestures.\n"
             "- A / B / A>B in the top toolbar: Instant dual-slot sound comparison.\n"
-            "- Drag & Drop .syx, .mid, .fxp, .zip, or ROM files directly onto the plugin window to import.\n"
-            "- Drag the WAV or MID toolbar buttons directly onto your DAW timeline.\n"
+            "- Drag & Drop patch/bank (.syx, .fxb, .fxp, .zip) or ROM files directly onto the plugin window to import.\n"
+            "- Drag the WAV (or MID, when equipped) toolbar button directly onto your DAW timeline.\n"
             "- Esc or PANIC button: Immediately silence all sounding notes (CC 120).\n"
             "- QWERTY keyboard capture is OFF by default in DAW plugins so host shortcuts (Spacebar, Cmd+Z) are never stolen; enable it in Interface & HW if desired.\n",
             false);

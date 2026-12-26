@@ -146,6 +146,7 @@ public:
         filter_.hideInit = true;
         showInitBtn_.onClick = [this]() {
             filter_.hideInit = !showInitBtn_.getToggleState();
+            rebuildBankRows();
             refreshFilteredList();
         };
         addAndMakeVisible(showInitBtn_);
@@ -352,6 +353,12 @@ public:
     {
         showImportCta_ = text.isNotEmpty() && static_cast<bool>(cb_.onImportFiles);
         importBankBtn_.setButtonText(text);
+        if (text.containsIgnoreCase(".fxb"))
+            dropHintText_ = "Drop .fxb / .fxp / .zip banks anywhere";
+        else if (text.containsIgnoreCase(".bin"))
+            dropHintText_ = "Drop .syx / .bin / .zip banks anywhere";
+        else
+            dropHintText_ = "Drop .syx / .zip banks anywhere";
         if (tooltip.isNotEmpty())
             importBankBtn_.setTooltip(tooltip);
         importBankBtn_.setVisible(showImportCta_);
@@ -415,6 +422,7 @@ public:
     {
         showInitBtn_.setToggleState(show, juce::dontSendNotification);
         filter_.hideInit = !show;
+        rebuildBankRows();
         refreshFilteredList();
     }
 
@@ -501,7 +509,7 @@ public:
         const juce::String countTxt = juce::String(static_cast<int>(filtered_.size())) + " patches";
         g.drawText(countTxt, 238, 10, 140, 20, juce::Justification::centredLeft);
         if (showImportCta_) {
-            g.drawText("Drop .syx / .zip banks anywhere", 380, 10, std::max(0, getWidth() - 470), 20,
+            g.drawText(dropHintText_, 380, 10, std::max(0, getWidth() - 470), 20,
                        juce::Justification::centredRight, true);
         }
     }
@@ -748,9 +756,14 @@ private:
             juce::File reveal = b.folderPath;
             if (reveal == juce::File() && !b.patches.empty())
                 reveal = b.patches.front().sourceFile;
+            int displayCount = static_cast<int>(b.patches.size());
+            if (filter_.hideInit) {
+                displayCount = static_cast<int>(std::count_if(b.patches.begin(), b.patches.end(),
+                    [](const PatchRecord &pr) { return !isInitPatchName(pr.name); }));
+            }
             bankRows_.push_back({
                 BankNavRow::Kind::Bank,
-                tag + b.name + " (" + juce::String(static_cast<int>(b.patches.size())) + ")" + ccSuffix,
+                tag + b.name + " (" + juce::String(displayCount) + ")" + ccSuffix,
                 b.id,
                 static_cast<int>(i),
                 reveal
@@ -1448,6 +1461,7 @@ private:
     std::vector<PatchRecord> filtered_;
     PatchRecord selectedPatch_;
     juce::String currentUri_;
+    juce::String dropHintText_{"Drop .syx / .zip banks anywhere"};
     bool currentDirty_ = false;
     bool favoritesViaNav_ = false;
     std::unique_ptr<juce::FileChooser> sourceChooser_;

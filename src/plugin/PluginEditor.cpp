@@ -45,6 +45,18 @@ constexpr const char* kLfoKnobLabels[6]   = {"MORPH", "RATE", "SYNC", "PHASE", "
 
 constexpr const char* kEqBandLabels[7] = {"63", "160", "400", "1k", "2.5k", "6.3k", "16k"};
 
+struct QwertyKey {
+    int code;
+    int midiNote;
+};
+
+constexpr QwertyKey kQwertyMap[25] = {
+    {'Z', 48}, {'S', 49}, {'X', 50}, {'D', 51}, {'C', 52}, {'V', 53}, {'G', 54},
+    {'B', 55}, {'H', 56}, {'N', 57}, {'J', 58}, {'M', 59},
+    {'Q', 60}, {'2', 61}, {'W', 62}, {'3', 63}, {'E', 64}, {'R', 65}, {'5', 66},
+    {'T', 67}, {'6', 68}, {'Y', 69}, {'7', 70}, {'U', 71}, {'I', 72}
+};
+
 juce::String compactOscBadgeName(int waveIdx, int oscMode) {
     if (waveIdx <= 0)
         return "OFF";
@@ -106,6 +118,7 @@ OpenZetaEditor::OpenZetaEditor(OpenZetaProcessor& processor)
     const auto& ext = proc_.extendedSettings();
     if (ext.tooltipsEnabled)
         tooltipWindow_ = std::make_unique<juce::TooltipWindow>(this, 320);
+    applyScrollWheelSetting(ext.scrollWheelEnabled);
 
     zoomScale_ = std::clamp(ext.uiScale > 0.1f ? ext.uiScale : 1.0f, 0.5f, 2.0f);
     setConstrainer(&constrainer_);
@@ -118,6 +131,7 @@ OpenZetaEditor::OpenZetaEditor(OpenZetaProcessor& processor)
 
 OpenZetaEditor::~OpenZetaEditor() {
     stopTimer();
+    releaseAllQwertyNotes();
     if (browserAuditionActive_) {
         browserAuditionActive_ = false;
         proc_.sendUiNoteOff(60);
@@ -154,6 +168,7 @@ void OpenZetaEditor::buildToolbarAndHeader() {
     cb.onCopyAb = [this]() { proc_.copyAbSlot(); refreshFromProcessorNow(); };
     cb.onPanic = [this]() {
         proc_.triggerPanic();
+        releaseAllQwertyNotes();
         if (perfDeck_ != nullptr)
             perfDeck_->releaseActiveInputs();
     };
@@ -928,6 +943,70 @@ void OpenZetaEditor::timerCallback() {
     }
     updateHoverBarFromCursor();
     refreshFromProcessorNow();
+    syncQwertyKeys();
+}
+
+void OpenZetaEditor::applyScrollWheelSetting(bool enabled) {
+    for (auto* k : {maxVoicesKnob_.get(), glideKnob_.get(), bendUpKnob_.get(), bendDownKnob_.get(), mainLvlKnob_.get()})
+        if (k != nullptr) k->setScrollWheelEnabled(enabled);
+    for (auto& k : oscKnobs_) if (k != nullptr) k->setScrollWheelEnabled(enabled);
+    for (auto& f : shaperFaders_) if (f != nullptr) f->setScrollWheelEnabled(enabled);
+    for (auto& row : fltKnobs_) for (auto& k : row) if (k != nullptr) k->setScrollWheelEnabled(enabled);
+    if (unisonStrip_ != nullptr) unisonStrip_->setScrollWheelEnabled(enabled);
+    for (auto& f : egFaders_) if (f != nullptr) f->setScrollWheelEnabled(enabled);
+    for (auto& k : lfoKnobs_) if (k != nullptr) k->setScrollWheelEnabled(enabled);
+    for (auto& k : arpKnobs_) if (k != nullptr) k->setScrollWheelEnabled(enabled);
+    for (auto& row : matrixRows_) {
+        if (row.minBar != nullptr) row.minBar->setScrollWheelEnabled(enabled);
+        if (row.amtBar != nullptr) row.amtBar->setScrollWheelEnabled(enabled);
+    }
+    for (auto& k : distKnobs_) if (k != nullptr) k->setScrollWheelEnabled(enabled);
+    for (auto& k : modKnobs_) if (k != nullptr) k->setScrollWheelEnabled(enabled);
+    for (auto& k : compKnobs_) if (k != nullptr) k->setScrollWheelEnabled(enabled);
+    for (auto& k : dlyKnobs_) if (k != nullptr) k->setScrollWheelEnabled(enabled);
+    for (auto& k : revKnobs_) if (k != nullptr) k->setScrollWheelEnabled(enabled);
+    for (auto& f : eqFaders_) if (f != nullptr) f->setScrollWheelEnabled(enabled);
+}
+
+void OpenZetaEditor::focusLost(FocusChangeType) {
+    releaseAllQwertyNotes();
+}
+
+void OpenZetaEditor::releaseAllQwertyNotes() {
+    for (size_t i = 0; i < qwertyDown_.size(); ++i) {
+        if (qwertyDown_[i]) {
+            qwertyDown_[i] = false;
+            proc_.sendUiNoteOff(kQwertyMap[i].midiNote);
+        }
+    }
+}
+
+void OpenZetaEditor::syncQwertyKeys() {
+    const bool qwertyAllowed = (proc_.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
+                            || proc_.extendedSettings().qwertyCaptureEnabled;
+    const bool textFocused = dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
+    const bool modalOpen = juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0;
+    const bool browserOpen = patchBrowser_ != nullptr && patchBrowser_->isVisible();
+    const bool settingsOpen = settingsDialog_ != nullptr && settingsDialog_->isVisible();
+    if (!qwertyAllowed || textFocused || modalOpen || browserOpen || settingsOpen || !hasKeyboardFocus(true)) {
+        releaseAllQwertyNotes();
+        return;
+    }
+    const auto mods = juce::ModifierKeys::getCurrentModifiersRealtime();
+    if (mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown()) {
+        releaseAllQwertyNotes();
+        return;
+    }
+    for (size_t i = 0; i < qwertyDown_.size(); ++i) {
+        const bool down = juce::KeyPress::isKeyCurrentlyDown(kQwertyMap[i].code);
+        if (down && !qwertyDown_[i]) {
+            qwertyDown_[i] = true;
+            proc_.sendUiNoteOn(kQwertyMap[i].midiNote, 102);
+        } else if (!down && qwertyDown_[i]) {
+            qwertyDown_[i] = false;
+            proc_.sendUiNoteOff(kQwertyMap[i].midiNote);
+        }
+    }
 }
 
 // ============================================================================
@@ -1220,7 +1299,8 @@ void OpenZetaEditor::closePatchBrowser() {
 
 void OpenZetaEditor::openSettingsDialog() {
     closePatchBrowser();
-    if (settingsDialog_ == nullptr) {
+    settingsDialog_.reset();
+    {
         suite::HardwareRomInfo hwInfo;
         hwInfo.isHardwareEmulator = false;
 
@@ -1231,6 +1311,7 @@ void OpenZetaEditor::openSettingsDialog() {
             if (!s.keyboardVisible && perfDeck_ != nullptr)
                 perfDeck_->releaseActiveInputs();
             proc_.applyExtendedSettings(s);
+            applyScrollWheelSetting(s.scrollWheelEnabled);
             if (s.tooltipsEnabled && tooltipWindow_ == nullptr)
                 tooltipWindow_ = std::make_unique<juce::TooltipWindow>(this, 320);
             else if (!s.tooltipsEnabled)
@@ -1304,6 +1385,11 @@ void OpenZetaEditor::openSettingsDialog() {
 void OpenZetaEditor::closeSettingsDialog() {
     if (settingsDialog_ != nullptr)
         settingsDialog_->setVisible(false);
+}
+
+void OpenZetaEditor::setSettingsTabIndex(int idx) {
+    if (settingsDialog_ != nullptr)
+        settingsDialog_->setActiveTabIndex(idx);
 }
 
 void OpenZetaEditor::promptImportBankFile() {
@@ -1464,13 +1550,25 @@ void OpenZetaEditor::filesDropped(const juce::StringArray& files, int, int) {
 }
 
 bool OpenZetaEditor::keyPressed(const juce::KeyPress& key) {
+    const bool textFocused = dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
+    const bool modalOpen = juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0;
+    const bool browserOpen = patchBrowser_ != nullptr && patchBrowser_->isVisible();
+    const bool settingsOpen = settingsDialog_ != nullptr && settingsDialog_->isVisible();
+
     if (key.isKeyCode(juce::KeyPress::escapeKey)) {
-        if (patchBrowser_ != nullptr && patchBrowser_->isVisible()) { closePatchBrowser(); return true; }
-        if (settingsDialog_ != nullptr && settingsDialog_->isVisible()) { closeSettingsDialog(); return true; }
-        proc_.triggerPanic();
-        return true;
+        if (browserOpen) { closePatchBrowser(); return true; }
+        if (settingsOpen) { closeSettingsDialog(); return true; }
+        if (!textFocused && !modalOpen) {
+            proc_.triggerPanic();
+            releaseAllQwertyNotes();
+            return true;
+        }
+        return false;
     }
-    if (key.getModifiers().isCommandDown() && (key.getKeyCode() == 'z' || key.getKeyCode() == 'Z')) {
+    if ((key.getModifiers().isCommandDown() || key.getModifiers().isCtrlDown())
+        && !textFocused && !modalOpen && !browserOpen && !settingsOpen
+        && (key.getKeyCode() == 'z' || key.getKeyCode() == 'Z'
+            || key.getTextCharacter() == 'z' || key.getTextCharacter() == 'Z')) {
         if (key.getModifiers().isShiftDown()) proc_.redoEdit();
         else proc_.undoEdit();
         refreshFromProcessorNow();

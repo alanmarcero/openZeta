@@ -555,8 +555,10 @@ public:
         syncFromProcessor();
     }
 
-    void mouseUp(const juce::MouseEvent &) override
+    void mouseUp(const juce::MouseEvent &e) override
     {
+        if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown())
+            return;
         pressedItem_ = -1;
         const bool wasGesture = gestureOpen_;
         cancelActiveGesture();
@@ -739,7 +741,9 @@ private:
         g.drawText(valTxt, topRow, juce::Justification::centredRight, false);
 
         const float padX = 6.5f;
-        const float slotY = r.getY() + 19.5f;
+        const float capW = 11.0f;
+        const float capH = 15.0f;
+        const float slotY = std::min(r.getY() + 19.5f, r.getBottom() - capH * 0.5f - 1.5f);
         const juce::Rectangle<float> slot(r.getX() + padX, slotY, std::max(20.0f, r.getWidth() - padX * 2.0f), 4.0f);
 
         if (ticks >= 2) {
@@ -764,8 +768,6 @@ private:
         }
 
         // Hardware molded slide-potentiometer cap with accent indicator dot/line
-        const float capW = 11.0f;
-        const float capH = 15.0f;
         const float cx = slot.getX() + norm01 * slot.getWidth();
         const juce::Rectangle<float> cap(cx - capW * 0.5f, slot.getCentreY() - capH * 0.5f, capW, capH);
         g.setColour(juce::Colour(0x88000000));

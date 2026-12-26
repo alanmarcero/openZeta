@@ -1210,7 +1210,7 @@ int ZetaPerformanceDeck::noteAtPoint(juce::Point<float> pt) const noexcept {
 }
 
 void ZetaPerformanceDeck::mouseDown(const juce::MouseEvent& e) {
-    if (e.mods.isPopupMenu() || e.mods.isAltDown())
+    if (e.mods.isPopupMenu() || e.mods.isAltDown() || !e.mods.isLeftButtonDown())
         return;
 
     if (pitchWheelRect().contains(e.position)) {
@@ -1235,6 +1235,8 @@ void ZetaPerformanceDeck::mouseDown(const juce::MouseEvent& e) {
 }
 
 void ZetaPerformanceDeck::mouseDrag(const juce::MouseEvent& e) {
+    if (dragTarget_ == DragTarget::None || (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown()))
+        return;
     if (dragTarget_ == DragTarget::PitchWheel) {
         const auto r = pitchWheelRect().reduced(0.0f, 5.0f);
         const float norm = std::clamp(1.0f - (e.position.y - r.getY()) / std::max(1.0f, r.getHeight()), 0.0f, 1.0f);
@@ -1279,7 +1281,9 @@ void ZetaPerformanceDeck::releaseActiveInputs() {
         repaint();
 }
 
-void ZetaPerformanceDeck::mouseUp(const juce::MouseEvent&) {
+void ZetaPerformanceDeck::mouseUp(const juce::MouseEvent& e) {
+    if (dragTarget_ == DragTarget::None || (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown()))
+        return;
     releaseActiveInputs();
 }
 

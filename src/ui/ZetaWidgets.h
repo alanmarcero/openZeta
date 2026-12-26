@@ -52,6 +52,7 @@ public:
     ~ZetaRotaryKnob() override;
 
     void bindParam(const juce::String& newParamId, const juce::String& newTooltip = {});
+    void setScrollWheelEnabled(bool enabled) noexcept { slider_.setScrollWheelEnabled(enabled); }
     const juce::String& paramId() const noexcept { return paramId_; }
 
     void paint(juce::Graphics& g) override;
@@ -94,6 +95,7 @@ public:
     ~ZetaVerticalFader() override;
 
     void bindParam(const juce::String& newParamId, const juce::String& newTooltip = {}, bool bipolarCenter = false);
+    void setScrollWheelEnabled(bool enabled) noexcept { slider_.setScrollWheelEnabled(enabled); }
     const juce::String& paramId() const noexcept { return paramId_; }
 
     void paint(juce::Graphics& g) override;
@@ -133,6 +135,7 @@ public:
                   bool bipolar);
     ~ZetaMatrixBar() override;
 
+    void setScrollWheelEnabled(bool enabled) noexcept { slider_.setScrollWheelEnabled(enabled); }
     const juce::String& paramId() const noexcept { return paramId_; }
 
     void paint(juce::Graphics& g) override;

@@ -43,8 +43,10 @@ public:
     void closePatchBrowser();
     void openSettingsDialog();
     void closeSettingsDialog();
+    void setSettingsTabIndex(int idx);
 
     void refreshFromProcessorNow();
+    zeta_ui::ZetaPerformanceDeck& performanceDeck() noexcept { return *perfDeck_; }
 
     // Automated UI overlap & tooltip audit used by OpenZetaShot and test_zeta_ui (returns empty string on PASS).
     juce::String runGeometryAndTooltipAudit();
@@ -52,6 +54,7 @@ public:
     void paint(juce::Graphics& g) override;
     void paintOverChildren(juce::Graphics& g) override;
     void resized() override;
+    void focusLost(FocusChangeType cause) override;
     bool keyPressed(const juce::KeyPress& key) override;
 
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
@@ -102,6 +105,9 @@ private:
     void promptExportZipPack();
     void promptLoadUserWav();
     void updateHoverBarFromCursor();
+    void applyScrollWheelSetting(bool enabled);
+    void syncQwertyKeys();
+    void releaseAllQwertyNotes();
     int currentLogicalHeight() const noexcept;
 
     OpenZetaProcessor& proc_;
@@ -223,6 +229,7 @@ private:
     bool inResizeGuard_ = false;
     bool browserAuditionActive_ = false;
     bool dragOver_ = false;
+    std::array<bool, 25> qwertyDown_{};
     juce::String statusBanner_;
     int statusBannerTicks_ = 0;
 

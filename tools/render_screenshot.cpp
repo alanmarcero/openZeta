@@ -40,6 +40,7 @@ int main(int argc, char** argv) {
 
     juce::String exportBankPath;
     juce::String outDirArg = "docs/screenshots";
+    juce::String bashDirArg;
     bool auditOnly = false;
 
     for (int i = 1; i < argc; ++i) {
@@ -50,6 +51,10 @@ int main(int argc, char** argv) {
         }
         if (a == "--out" && i + 1 < argc) {
             outDirArg = argv[++i];
+            continue;
+        }
+        if (a == "--bash-dir" && i + 1 < argc) {
+            bashDirArg = argv[++i];
             continue;
         }
         if (a == "--self-test") {
@@ -177,6 +182,48 @@ int main(int argc, char** argv) {
             if (!savePng(renderComponent(*editor, 1.5f), outDir.getChildFile("matrix_fx.png"))) {
                 std::cerr << "[FAIL] Could not save matrix_fx.png\n";
                 exitCode = 1;
+            }
+
+            if (bashDirArg.isNotEmpty()) {
+                const juce::File bDir(bashDirArg);
+                bDir.createDirectory();
+
+                editor->setZoomScale(1.0f);
+                editor->setKeyboardVisible(true);
+                editor->setWorkstationTab(0);
+                editor->refreshFromProcessorNow();
+                savePng(renderComponent(*editor, 1.0f), bDir.getChildFile("zeta_synth_100.png"));
+
+                editor->setWorkstationTab(1);
+                editor->refreshFromProcessorNow();
+                savePng(renderComponent(*editor, 1.0f), bDir.getChildFile("zeta_matrix_fx_100.png"));
+
+                editor->setKeyboardVisible(false);
+                editor->setWorkstationTab(0);
+                editor->refreshFromProcessorNow();
+                savePng(renderComponent(*editor, 1.0f), bDir.getChildFile("zeta_synth_nokeys_100.png"));
+
+                editor->setKeyboardVisible(true);
+                editor->openPatchBrowser();
+                savePng(renderComponent(*editor, 1.0f), bDir.getChildFile("zeta_patch_browser_100.png"));
+                editor->closePatchBrowser();
+
+                editor->openSettingsDialog();
+                static constexpr const char* kTabNames[6] = {"audio", "midi", "tuning", "interface", "postfx", "guide"};
+                for (int t = 0; t < 6; ++t) {
+                    editor->setSettingsTabIndex(t);
+                    savePng(renderComponent(*editor, 1.0f), bDir.getChildFile("zeta_settings_" + juce::String(kTabNames[t]) + "_100.png"));
+                }
+                editor->closeSettingsDialog();
+
+                editor->setZoomScale(0.75f);
+                editor->setWorkstationTab(0);
+                editor->refreshFromProcessorNow();
+                savePng(renderComponent(*editor, 1.0f), bDir.getChildFile("zeta_synth_075.png"));
+
+                editor->setWorkstationTab(1);
+                editor->refreshFromProcessorNow();
+                savePng(renderComponent(*editor, 1.0f), bDir.getChildFile("zeta_matrix_fx_075.png"));
             }
 
             std::cout << "[OK] Rendered preview.png and matrix_fx.png to " << outDir.getFullPathName() << "\n";

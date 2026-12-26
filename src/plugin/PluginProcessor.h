@@ -133,10 +133,16 @@ public:
     float masterVolumeDb() const noexcept { return limiter_.masterVolumeDb(); }
     void setLimiterMode(int mode);
     int limiterMode() const noexcept { return static_cast<int>(limiter_.mode()); }
-    void setMasterLocked(bool locked) noexcept { masterLocked_.store(locked, std::memory_order_relaxed); }
+    void setMasterLocked(bool locked) noexcept {
+        masterLocked_.store(locked, std::memory_order_relaxed);
+        settings_.rt.lockMasterSection = locked;
+    }
     bool isMasterLocked() const noexcept { return masterLocked_.load(std::memory_order_relaxed); }
 
-    void setKeyboardVisible(bool visible) noexcept { keyboardVisible_.store(visible, std::memory_order_relaxed); }
+    void setKeyboardVisible(bool visible) noexcept {
+        keyboardVisible_.store(visible, std::memory_order_relaxed);
+        settings_.keyboardVisible = visible;
+    }
     bool isKeyboardVisible() const noexcept { return keyboardVisible_.load(std::memory_order_relaxed); }
 
     void setActiveTab(int tab0or1) noexcept { activeTab_.store(std::clamp(tab0or1, 0, 1), std::memory_order_relaxed); }

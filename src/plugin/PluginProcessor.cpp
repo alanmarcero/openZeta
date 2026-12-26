@@ -1412,7 +1412,9 @@ void OpenZetaProcessor::redoEdit() {
 }
 
 void OpenZetaProcessor::setMasterVolumeDb(float db) {
+    settings_.rt.masterVolumeDb = db;
     limiter_.setMasterVolumeDb(db);
+    rtSettingsBuf_.publish(settings_.rt);
 }
 
 void OpenZetaProcessor::setLimiterMode(int mode) {
@@ -1425,7 +1427,9 @@ void OpenZetaProcessor::setLimiterMode(int mode) {
 void OpenZetaProcessor::applyExtendedSettings(const suite::ExtendedSettings& s) {
     settings_ = s;
     keyboardVisible_.store(settings_.keyboardVisible, std::memory_order_relaxed);
+    masterLocked_.store(settings_.rt.lockMasterSection, std::memory_order_relaxed);
     limiter_.setMode(suite::SafetyLimiter::effectiveMode(settings_.rt.limiterMode, settings_.rt.zeroLatencyMode));
+    limiter_.setMasterVolumeDb(settings_.rt.masterVolumeDb);
     limiter_.setCeilingDb(settings_.rt.limiterCeilingDb);
 
     tuningTable_.resetTo12Tet(settings_.rt.masterTuneA4Hz, settings_.rt.masterTuneCents);
