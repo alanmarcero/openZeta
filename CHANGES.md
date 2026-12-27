@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.0.1 (2026-12-27)
+
+- Fixed Windows CI `pluginval` validation and release zip packaging to target `Release` VST3, CLAP, and Standalone artefacts explicitly, verify a non-empty `x86_64-win` VST3 binary before validating and zipping, and fail the job if `pluginval.exe` returns a non-zero exit code.
+- Raised default polyphony from 16 to 24 voices (retaining the 32-voice maximum).
+
 ## v1.0.0 (2026-12-25)
 
 - Initial release of **openZeta** (`VST3`, `AU`, `CLAP`, `LV2`, and `Standalone`).

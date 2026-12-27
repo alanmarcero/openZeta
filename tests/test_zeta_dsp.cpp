@@ -197,6 +197,19 @@ void testMulti48SawAndCircularOscModulation() {
             diff += std::abs(groupRenders[static_cast<size_t>(g)][i] - groupRenders[0][i]);
         EXPECT_TRUE(diff > 5.0f, std::string("Inter-osc group ") + zeta::oscGroupName(g) + " differs distinctly from ADD");
     }
+
+    // 3. Default polyphony is 24 voices (with 32-voice max)
+    eng.reset();
+    const zeta::ZetaPatch defPatch = zeta::ZetaPatch::makeInit();
+    EXPECT_TRUE(defPatch.maxVoices == 24 && zeta::kMaxPolyVoices == 32,
+                "Default polyphony is 24 voices with 32-voice max");
+    eng.setPatch(defPatch);
+    for (int i = 0; i < 24; ++i)
+        eng.noteOn(48 + i, 100);
+    std::vector<float> polyL(256, 0.0f), polyR(256, 0.0f);
+    eng.render(polyL.data(), polyR.data(), 256, 128.0);
+    EXPECT_TRUE(eng.activeVoiceCount() == 24, "Default patch sustains 24 simultaneous polyphonic voices");
+    EXPECT_TRUE(allFinite(polyL.data(), 256) && allFinite(polyR.data(), 256), "24-voice polyphonic render finite");
 }
 
 void testDual36dBSerial72dBAndSeparationTwinPeaks() {

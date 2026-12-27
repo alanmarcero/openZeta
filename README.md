@@ -20,7 +20,7 @@
   - Parallel or Serial/Dual routing (**up to 72 dB/oct** when two 36 dB/oct 6-pole ZDF filters run in series).
   - 11 Filter Modes (`Off`, `12/24/36 dB LPF`, `12/24 dB HPF`, `12/24 dB BPF`, `12 dB Notch`, `36 dB 3-Formant Vowel`, `Reso Comb`) with per-filter **`Separation`** (`±2` octaves stage frequency offset for vocal/reese twin resonant peaks) and stage soft `Limiter`.
 - **Built-In Analog Unison Ensemble**:
-  - Up to 32 polyphonic voices + Mono / Legato / Glide + front-panel **Analog Unison** (`Analog 60%` default model with ZDF ~210 Hz Body center fundamental crossover and per-card Hermite drift).
+  - Up to 32 polyphonic voices (24-voice default) + Mono / Legato / Glide + front-panel **Analog Unison** (`Analog 60%` default model with ZDF ~210 Hz Body center fundamental crossover and per-card Hermite drift).
 - **8× 6-Stage Sloped Envelopes, 8× Dual-Wave Morphing LFOs, 2D X-Y Pad & 16-Row Curved Mod Matrix**:
   - `EG 1..6`, `Amp EG`, and bipolar `Pitch EG` (`Delay -> Attack -> Slope Time / Slope Level -> Decay -> Sustain -> Release` with `Linear`, `Exponential`, and `Convex` curves).
   - 6 per-voice local LFOs + 2 global LFOs combining `Wave 1` and `Wave 2` via `Time Morph`, `Add`, `Subtract`, `Multiply`, `Minimum`, `Maximum`, `Half 1/2`, and `One-Shot`.

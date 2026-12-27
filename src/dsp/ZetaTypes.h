@@ -248,7 +248,7 @@ struct ZetaPatch {
     ArpParams arp{};
 
     int polyMode = 0;        // 0=Poly, 1=Mono, 2=Legato
-    int maxVoices = 16;      // 1..32
+    int maxVoices = 24;      // 1..32
     float glideTime = 0.0f;  // 0..1
     int bendUp = 2;          // 0..24 st
     int bendDown = 2;        // 0..24 st

@@ -44,20 +44,43 @@ jobs:
       - name: Run pluginval (strictness 8)
         shell: pwsh
         run: |
-          $vst3 = Get-ChildItem -Path build -Filter "openZeta.vst3" -Recurse | Select-Object -First 1
-          .\pluginval\pluginval.exe --strictness-level 8 --validate-in-process --validate $vst3.FullName
+          $vst3 = "build\openZeta_artefacts\Release\VST3\openZeta.vst3"
+          if (-not (Test-Path $vst3 -PathType Container)) {
+            Write-Error "Missing Release VST3 bundle directory: $vst3"
+            exit 1
+          }
+          $vst3Bin = Get-ChildItem "$vst3\Contents\x86_64-win\*.vst3" -File -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 0 } | Select-Object -First 1
+          if (-not $vst3Bin) {
+            Write-Error "Missing non-empty Release VST3 binary under $vst3\Contents\x86_64-win\"
+            exit 1
+          }
+          .\pluginval\pluginval.exe --strictness-level 8 --validate-in-process --validate (Resolve-Path $vst3).Path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package Windows Release Zip
         shell: pwsh
         run: |
           $v = "${{ steps.ver.outputs.version }}"
           $stage = "openZeta-v$v-Windows-x64"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          $vst3 = Get-ChildItem -Path build -Filter "openZeta.vst3" -Recurse | Select-Object -First 1
-          $exe = Get-ChildItem -Path build -Filter "openZeta.exe" -Recurse | Select-Object -First 1
-          $clap = Get-ChildItem -Path build -Filter "openZeta.clap" -Recurse | Select-Object -First 1
-          Copy-Item -Recurse $vst3.FullName "$stage/"
-          Copy-Item $exe.FullName "$stage/"
-          if ($clap) { Copy-Item -Recurse $clap.FullName "$stage/" }
+          $vst3 = "build\openZeta_artefacts\Release\VST3\openZeta.vst3"
+          $exe = "build\openZeta_artefacts\Release\Standalone\openZeta.exe"
+          $clap = "build\openZeta_artefacts\Release\CLAP\openZeta.clap"
+          if (-not (Test-Path $vst3 -PathType Container)) {
+            Write-Error "Missing Release VST3 bundle directory: $vst3"
+            exit 1
+          }
+          $vst3Bin = Get-ChildItem "$vst3\Contents\x86_64-win\*.vst3" -File -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 0 } | Select-Object -First 1
+          if (-not $vst3Bin) {
+            Write-Error "Missing non-empty Release VST3 binary under $vst3\Contents\x86_64-win\"
+            exit 1
+          }
+          if (-not (Test-Path $exe -PathType Leaf)) {
+            Write-Error "Missing Release Standalone executable: $exe"
+            exit 1
+          }
+          Copy-Item -Recurse $vst3 "$stage/"
+          Copy-Item $exe "$stage/"
+          if (Test-Path $clap) { Copy-Item -Recurse $clap "$stage/" }
           Copy-Item README.md, CHANGES.md, LICENSE "$stage/"
           Copy-Item presets/README.md "$stage/PRESETS-README.md"
           Copy-Item fonts/OFL-*.txt "$stage/"
