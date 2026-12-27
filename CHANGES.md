@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.0.2 (2026-12-27)
+
+- Added a clean bottom-right plugin version readout (`v1.0.2`) to the docked hover info bar, positioned clear of hover text and the bottom-right window resize grip.
+
 ## v1.0.1 (2026-12-27)
 
 - Fixed Windows CI `pluginval` validation and release zip packaging to target `Release` VST3, CLAP, and Standalone artefacts explicitly, verify a non-empty `x86_64-win` VST3 binary before validating and zipping, and fail the job if `pluginval.exe` returns a non-zero exit code.

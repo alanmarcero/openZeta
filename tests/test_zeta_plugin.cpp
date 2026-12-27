@@ -145,7 +145,8 @@ void testSuiteInvariantsSampleRatesBlockSizesAndUi(const juce::File& tmpDir) {
     opts.disableLastSession = true;
     opts.isolatedDataDir = tmpDir;
 
-    zeta_plugin::OpenZetaProcessor proc(opts);
+    auto procHolder = std::make_unique<zeta_plugin::OpenZetaProcessor>(opts);
+    auto& proc = *procHolder;
 
     // SUITE-035: Cold boot immediately opens Alan M Bank A Patch 001 (non-init, non-empty!)
     EXPECT_TRUE(proc.currentBankId() == "alan_m_bank_a", "Cold boot selects Alan M Bank A");
@@ -245,7 +246,8 @@ void testSuiteInvariantsSampleRatesBlockSizesAndUi(const juce::File& tmpDir) {
     proc.getStateInformation(stateData);
     EXPECT_TRUE(stateData.getSize() > 64, "getStateInformation serializes XML state");
 
-    zeta_plugin::OpenZetaProcessor proc2(opts);
+    auto proc2Holder = std::make_unique<zeta_plugin::OpenZetaProcessor>(opts);
+    auto& proc2 = *proc2Holder;
     proc2.setStateInformation(stateData.getData(), static_cast<int>(stateData.getSize()));
     EXPECT_TRUE(std::abs(proc2.apvts().getParameter("flt1_cutoff")->getValue() - 0.33f) < 0.01f,
                 "setStateInformation restores parameter state accurately");
@@ -384,7 +386,8 @@ void testSuiteInvariantsSampleRatesBlockSizesAndUi(const juce::File& tmpDir) {
         }
         EXPECT_TRUE(badParamFormats == 0, "All 350 openZeta parameters format cleanly (no -0.0) and parse ValueFromString");
 
-        zeta_plugin::OpenZetaProcessor pScale(opts);
+        auto pScaleHolder = std::make_unique<zeta_plugin::OpenZetaProcessor>(opts);
+        auto& pScale = *pScaleHolder;
         pScale.prepareToPlay(48000.0, 256);
         pScale.loadInitPatch();
         auto s = pScale.extendedSettings();
@@ -549,7 +552,7 @@ void testSuiteInvariantsSampleRatesBlockSizesAndUi(const juce::File& tmpDir) {
             if (themedEd != nullptr) {
                 const auto expectedBg = suite::ToolbarTheme::forTheme(
                     suite::UiTheme::HighContrast, zeta_ui::ZetaPalette::amber).bg;
-                juce::Image probeImg(juce::Image::ARGB, 16, 16, true);
+                juce::Image probeImg(juce::Image::ARGB, 16, 16, true, juce::SoftwareImageType());
                 juce::Graphics gProbe(probeImg);
                 themedEd->toolbar().paint(gProbe);
                 EXPECT_TRUE(probeImg.getPixelAt(2, 2) == expectedBg,
@@ -559,6 +562,33 @@ void testSuiteInvariantsSampleRatesBlockSizesAndUi(const juce::File& tmpDir) {
             }
             customSettings.theme = suite::UiTheme::DarkGraphite;
             proc.applyExtendedSettings(customSettings);
+
+            suite::HoverInfoBar versionBar;
+            versionBar.setBounds(0, 0, 260, suite::HoverInfoBar::kBarHeight);
+            versionBar.setInfo({}, {}, -1, false, false, {});
+            EXPECT_TRUE(versionBar.versionText() == juce::String("v") + JucePlugin_VersionString,
+                        "HoverInfoBar defaults versionText() to v<JucePlugin_VersionString>");
+
+            juce::Image withVerImg(juce::Image::ARGB, 260, suite::HoverInfoBar::kBarHeight, true, juce::SoftwareImageType());
+            {
+                juce::Graphics gWithVer(withVerImg);
+                versionBar.paint(gWithVer);
+            }
+            versionBar.setVersionText({});
+            juce::Image noVerImg(juce::Image::ARGB, 260, suite::HoverInfoBar::kBarHeight, true, juce::SoftwareImageType());
+            {
+                juce::Graphics gNoVer(noVerImg);
+                versionBar.paint(gNoVer);
+            }
+            const juce::Image::BitmapData withVerData(withVerImg, juce::Image::BitmapData::readOnly);
+            const juce::Image::BitmapData noVerData(noVerImg, juce::Image::BitmapData::readOnly);
+            const auto totalBytes = static_cast<size_t>(withVerData.lineStride * withVerData.height);
+            EXPECT_TRUE(std::memcmp(withVerData.data, noVerData.data, totalBytes) != 0,
+                        "HoverInfoBar renders visible pixels for default version text");
+            const auto gripRowBytes = static_cast<size_t>(18 * withVerData.pixelStride);
+            EXPECT_TRUE(std::memcmp(withVerData.getPixelPointer(260 - 18, 10),
+                                    noVerData.getPixelPointer(260 - 18, 10), gripRowBytes) == 0,
+                        "HoverInfoBar version text clears the 18px bottom-right resize grip");
 
             proc.createUserBank(": * ? \" /");
             const auto advBankId = proc.currentBankId();
