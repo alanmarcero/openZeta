@@ -46,4 +46,4 @@ ctest --test-dir build -C Release --output-on-failure
 
 ## License
 
-Released under the **Mozilla Public License 2.0 (MPL-2.0)**. Embedded open-source fonts (`Archivo`, `Jost`, `JetBrains Mono`) are licensed under the SIL Open Font License 1.1 (`fonts/OFL-*.txt`).
+Distributed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md). Bundled UI fonts under `fonts/` are licensed under the SIL Open Font License 1.1 (`fonts/OFL-*.txt`).
