@@ -225,6 +225,7 @@ private:
     juce::ComponentBoundsConstrainer constrainer_;
 
     int activeTab_ = 0;
+    int lastFxLedMask_ = -1;
     int selectedOsc_ = 0;
     int selectedEg_ = 0;
     int selectedLfo_ = 0;

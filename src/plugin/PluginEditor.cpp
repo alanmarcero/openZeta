@@ -421,6 +421,7 @@ void OpenZetaEditor::buildSynthPage() {
     arpOnBtn_ = std::make_unique<ZetaActionButton>(
         "ARP ENABLE", "Enable tempo-synced MIDI Arpeggiator", ZetaPalette::emerald);
     arpOnBtn_->setHasLedDot(true, false);
+    arpOnBtn_->onContextMenu = [this](juce::Component& c) { showParamContextMenu("arp_on", c); };
     arpOnBtn_->onClick = [this]() {
         if (proc_.midiCc().isLocked("arp_on"))
             return;
@@ -903,13 +904,35 @@ void OpenZetaEditor::refreshFromProcessorNow() {
     }
 
     stage_.repaint(0, 30, kLogicalW, 46);
-    if (activeTab_ == 1)
+    if (activeTab_ == 1) {
         matrixFxPage_.repaint(10, 50, 36, 570);
+        const int fxLedMask = (patch.fx.distMode > 0 ? 1 : 0)
+                            | ((patch.fx.modMode > 0 && patch.fx.modMix > 0.005f) ? 2 : 0)
+                            | (patch.fx.compMode > 0 ? 4 : 0)
+                            | ((patch.fx.delayMode > 0 && patch.fx.delayMix > 0.005f) ? 8 : 0)
+                            | ((patch.fx.revMode > 0 && patch.fx.revMix > 0.005f) ? 16 : 0)
+                            | ((patch.fx.eqMode > 0 || patch.fx.cabSim > 0) ? 32 : 0);
+        if (fxLedMask != lastFxLedMask_) {
+            lastFxLedMask_ = fxLedMask;
+            // Repaint all 6 FX Stage status LEDs and their outer glow rings on the right half of Matrix & FX.
+            matrixFxPage_.repaint(758, 17, 16, 16);
+            matrixFxPage_.repaint(1058, 17, 16, 16);
+            matrixFxPage_.repaint(712, 212, 16, 16);
+            matrixFxPage_.repaint(910, 212, 16, 16);
+            matrixFxPage_.repaint(1112, 212, 16, 16);
+            matrixFxPage_.repaint(826, 403, 16, 16);
+        }
+    }
 }
 
 void OpenZetaEditor::updateHoverBarFromCursor() {
     if (!hoverBar_.isVisible())
         return;
+    if (proc_.midiCc().isLearning()) {
+        hoverBar_.setInfo(proc_.midiCc().learningDisplayName(), {}, -1, false, true,
+                          "Listening for incoming MIDI CC (Esc or click banner to cancel)");
+        return;
+    }
     juce::Component* c = juce::Desktop::getInstance().getMainMouseSource().getComponentUnderMouse();
     juce::String pid;
     juce::String tip;
@@ -919,6 +942,7 @@ void OpenZetaEditor::updateHoverBarFromCursor() {
         if (auto* m = dynamic_cast<ZetaMatrixBar*>(c)) { pid = m->paramId(); tip = m->getTooltip(); break; }
         if (auto* cb = dynamic_cast<ZetaParamCombo*>(c)) { pid = cb->paramId(); tip = cb->getTooltip(); break; }
         if (auto* xy = dynamic_cast<zeta_ui::ZetaXyMorphPad*>(c)) { pid = "xy_x"; tip = xy->getTooltip(); break; }
+        if (c == arpOnBtn_.get()) { pid = "arp_on"; tip = arpOnBtn_->getTooltip(); break; }
         c = c->getParentComponent();
     }
     if (pid.isEmpty()) {
@@ -926,7 +950,7 @@ void OpenZetaEditor::updateHoverBarFromCursor() {
         return;
     }
     if (auto* p = dynamic_cast<juce::RangedAudioParameter*>(proc_.apvts().getParameter(pid))) {
-        hoverBar_.setInfo(p->getName(64), p->getCurrentValueAsText(),
+        hoverBar_.setInfo(p->getName(64), proc_.midiCc().formattedValueFor(pid),
                           proc_.midiCc().assignment(pid),
                           proc_.midiCc().isLocked(pid),
                           proc_.midiCc().isLearning(pid),
@@ -1556,6 +1580,7 @@ bool OpenZetaEditor::keyPressed(const juce::KeyPress& key) {
     const bool settingsOpen = settingsDialog_ != nullptr && settingsDialog_->isVisible();
 
     if (key.isKeyCode(juce::KeyPress::escapeKey)) {
+        if (proc_.midiCc().isLearning()) { proc_.midiCc().cancelLearn(); return true; }
         if (browserOpen) { closePatchBrowser(); return true; }
         if (settingsOpen) { closeSettingsDialog(); return true; }
         if (!textFocused && !modalOpen) {

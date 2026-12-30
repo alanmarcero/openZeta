@@ -362,17 +362,20 @@ void OpenZetaProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     const auto& rts = rtSettingsBuf_.read();
 
     // Sync lock-free APVTS parameter state into ZetaEngine
-    zeta::ZetaPatch curPatch = engine_.patch();
-    std::strncpy(curPatch.name, basePatch_.name, sizeof(curPatch.name) - 1);
-    rawParams_.applyToPatch(curPatch, &midiCc_);
-    if (rts.pitchBendRangeOverride > 0) {
-        curPatch.bendUp = rts.pitchBendRangeOverride;
-        curPatch.bendDown = rts.pitchBendRangeOverride;
-    }
-    if (rts.polyphonyLimit > 0)
-        curPatch.maxVoices = std::clamp(rts.polyphonyLimit, 1, zeta::kMaxPolyVoices);
-    engine_.setPatch(curPatch);
-    engine_.setUnisonParams(unisonRefs_.readWithCc(midiCc_));
+    auto syncEngineParams = [&]() noexcept {
+        zeta::ZetaPatch curPatch = engine_.patch();
+        std::strncpy(curPatch.name, basePatch_.name, sizeof(curPatch.name) - 1);
+        rawParams_.applyToPatch(curPatch, &midiCc_);
+        if (rts.pitchBendRangeOverride > 0) {
+            curPatch.bendUp = rts.pitchBendRangeOverride;
+            curPatch.bendDown = rts.pitchBendRangeOverride;
+        }
+        if (rts.polyphonyLimit > 0)
+            curPatch.maxVoices = std::clamp(rts.polyphonyLimit, 1, zeta::kMaxPolyVoices);
+        engine_.setPatch(curPatch);
+        engine_.setUnisonParams(unisonRefs_.readWithCc(midiCc_));
+    };
+    syncEngineParams();
 
     const bool hasMts = mtsClient_.hasMaster();
     const bool useTable = customTuningLoaded_.load(std::memory_order_relaxed) || hasMts;
@@ -392,8 +395,11 @@ void OpenZetaProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
 
     // 1. Always drain UI queue & process incoming MIDI even when numSamples == 0 (SUITE-007!)
     drainUiCommandsRt();
+    const auto ccRevBefore = midiCc_.revision();
     for (const auto meta : midiMessages)
         processMidiEventRt(meta.getMessage());
+    if (midiCc_.revision() != ccRevBefore)
+        syncEngineParams();
     midiMessages.clear();
 
     const int numSamples = buffer.getNumSamples();
@@ -510,24 +516,6 @@ void OpenZetaProcessor::processMidiEventRt(const juce::MidiMessage& msg) noexcep
         rtActiveNoteMap_[static_cast<size_t>(ch)][static_cast<size_t>(rawNote)] = -1;
         updateHeldBitmaskRt(note, false);
         engine_.noteOff(note, msg.getVelocity());
-    } else if (msg.isAllSoundOff()) {
-        rtHeldLo_ = 0u;
-        rtHeldHi_ = 0u;
-        rtSustain_ = false;
-        clearActiveNoteMapRt();
-        engine_.allSoundOff();
-    } else if (msg.isAllNotesOff()) {
-        rtHeldLo_ = 0u;
-        rtHeldHi_ = 0u;
-        rtSustain_ = false;
-        clearActiveNoteMapRt();
-        engine_.allNotesOff();
-    } else if (msg.isSustainPedalOn() || msg.isSustainPedalOff()) {
-        bool down = msg.isSustainPedalOn();
-        if (rts.sustainInverted)
-            down = !down;
-        rtSustain_ = down;
-        engine_.setSustainPedal(down);
     } else if (msg.isPitchWheel()) {
         rtPitchBend14_ = msg.getPitchWheelValue();
         engine_.setPitchBend((static_cast<float>(rtPitchBend14_) - 8192.0f) / 8192.0f);
@@ -540,6 +528,51 @@ void OpenZetaProcessor::processMidiEventRt(const juce::MidiMessage& msg) noexcep
     } else if (msg.isController()) {
         const int cc = msg.getControllerNumber();
         const int val = msg.getControllerValue();
+        if (cc == 120) {
+            rtHeldLo_ = 0u;
+            rtHeldHi_ = 0u;
+            rtSustain_ = false;
+            clearActiveNoteMapRt();
+            engine_.allSoundOff();
+            postFx_.reset();
+            limiter_.reset();
+            return;
+        }
+        if (cc == 121) {
+            rtPitchBend14_ = 8192;
+            rtModWheel7_ = 0;
+            rtSustain_ = false;
+            engine_.setPitchBend(0.0f);
+            engine_.setModWheel(0.0f);
+            engine_.setBreath(0.0f);
+            engine_.setFoot(0.0f);
+            engine_.setExpression(1.0f);
+            engine_.setSustainPedal(false);
+            midiCc_.clearPerformance();
+            return;
+        }
+        if (cc == 123) {
+            rtHeldLo_ = 0u;
+            rtHeldHi_ = 0u;
+            rtSustain_ = false;
+            clearActiveNoteMapRt();
+            engine_.allNotesOff();
+            return;
+        }
+        if (cc >= 120)
+            return;
+
+        if (midiCc_.applyCc(cc, val)) {
+            if (cc == 64) {
+                const bool down = rts.sustainInverted ? (val < 64) : (val >= 64);
+                if (!down && rtSustain_) {
+                    rtSustain_ = false;
+                    engine_.setSustainPedal(false);
+                }
+            }
+            return;
+        }
+
         if (cc == 0) {
             rtBankMsb_ = val;
             return;
@@ -548,27 +581,28 @@ void OpenZetaProcessor::processMidiEventRt(const juce::MidiMessage& msg) noexcep
             rtBankLsb_ = val;
             return;
         }
+        if (cc == 64) {
+            const bool down = rts.sustainInverted ? (val < 64) : (val >= 64);
+            rtSustain_ = down;
+            engine_.setSustainPedal(down);
+            return;
+        }
         if (cc == 1) {
             rtModWheel7_ = val;
             engine_.setModWheel(static_cast<float>(val) / 127.0f);
-        } else if (cc == 2) {
-            engine_.setBreath(static_cast<float>(val) / 127.0f);
-        } else if (cc == 4) {
-            engine_.setFoot(static_cast<float>(val) / 127.0f);
-        } else if (cc == 11) {
-            engine_.setExpression(static_cast<float>(val) / 127.0f);
-        } else if (cc == 120) {
-            rtHeldLo_ = 0u;
-            rtHeldHi_ = 0u;
-            clearActiveNoteMapRt();
-            engine_.allSoundOff();
-        } else if (cc == 123) {
-            rtHeldLo_ = 0u;
-            rtHeldHi_ = 0u;
-            clearActiveNoteMapRt();
-            engine_.allNotesOff();
+            return;
         }
-        midiCc_.applyCc(cc, val);
+        if (cc == 2) {
+            engine_.setBreath(static_cast<float>(val) / 127.0f);
+            return;
+        }
+        if (cc == 4) {
+            engine_.setFoot(static_cast<float>(val) / 127.0f);
+            return;
+        }
+        if (cc == 11) {
+            engine_.setExpression(static_cast<float>(val) / 127.0f);
+        }
     } else if (msg.isProgramChange() && !rts.ignoreProgramChange) {
         pendingBankMsb_.store(rtBankMsb_, std::memory_order_relaxed);
         pendingBankLsb_.store(rtBankLsb_, std::memory_order_relaxed);

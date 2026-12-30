@@ -663,6 +663,61 @@ void testSuiteInvariantsSampleRatesBlockSizesAndUi(const juce::File& tmpDir) {
             audioThread.join();
             EXPECT_TRUE(audioFinite.load(), "Concurrent processBlock + MIDI/CC + rapid resize/tab/overlay stress produces 100% finite audio");
         }
+
+        // Wave 3.5: Interactive MIDI Learn: CC 120/121/123 guard, CC 0-119 capture, immediate apply, flushHostNotification, unlearn
+        {
+            auto pLearnHolder = std::make_unique<zeta_plugin::OpenZetaProcessor>(opts);
+            auto& pLearn = *pLearnHolder;
+            pLearn.prepareToPlay(48000.0, 256);
+            pLearn.loadInitPatch();
+            auto& ccMap = pLearn.midiCc();
+            juce::AudioBuffer<float> buf(2, 256);
+
+            const float beforeCut = pLearn.currentPatchSnapshot().filters[0].cutoff;
+            ccMap.startLearn("flt1_cutoff");
+            EXPECT_TRUE(ccMap.isLearning("flt1_cutoff") && ccMap.learningDisplayName() == "Filter 1 Cutoff",
+                        "MIDI Learn arms flt1_cutoff with display name");
+
+            juce::MidiBuffer modeMidi;
+            modeMidi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(110)), 0);
+            modeMidi.addEvent(juce::MidiMessage::controllerEvent(1, 123, 0), 32);
+            modeMidi.addEvent(juce::MidiMessage::controllerEvent(1, 121, 0), 64);
+            modeMidi.addEvent(juce::MidiMessage::controllerEvent(1, 120, 0), 96);
+            pLearn.processBlock(buf, modeMidi);
+            EXPECT_TRUE(ccMap.isLearning("flt1_cutoff") && ccMap.assignment("flt1_cutoff") == -1,
+                        "CC 120/121/123 never hijack armed MIDI Learn");
+            EXPECT_TRUE(pLearn.readUiSnapshot().activeVoices == 0,
+                        "CC 120/123 still silence notes while MIDI Learn is armed");
+
+            // Capture CC 0 (Bank Select MSB) cleanly and apply immediately in processBlock
+            juce::MidiBuffer learnMidi;
+            learnMidi.addEvent(juce::MidiMessage::controllerEvent(1, 0, 10), 0);
+            pLearn.processBlock(buf, learnMidi);
+            EXPECT_TRUE(!ccMap.isLearning() && ccMap.assignment("flt1_cutoff") == 0,
+                        "MIDI Learn captures CC 0 through processBlock");
+            EXPECT_TRUE(std::abs(pLearn.currentPatchSnapshot().filters[0].cutoff - (10.0f / 127.0f)) < 0.02f,
+                        "Captured CC 0 value (10) immediately updates flt1_cutoff in processBlock");
+            EXPECT_TRUE(ccMap.flushHostNotification() && !ccMap.flushHostNotification(),
+                        "flushHostNotification fires once after MIDI Learn capture");
+
+            // Capture CC 1 (Mod Wheel) without double-triggering modWheel7
+            ccMap.startLearn("flt1_reso");
+            juce::MidiBuffer modLearnMidi;
+            modLearnMidi.addEvent(juce::MidiMessage::controllerEvent(1, 1, 96), 0);
+            pLearn.processBlock(buf, modLearnMidi);
+            EXPECT_TRUE(ccMap.assignment("flt1_reso") == 1 && pLearn.readUiSnapshot().modWheel7 == 0,
+                        "Learning CC 1 binds flt1_reso without double-triggering Mod Wheel");
+
+            // Unlearn clears binding and restores host value
+            ccMap.assignCc("flt1_cutoff", -1);
+            ccMap.assignCc("flt1_reso", -1);
+            juce::MidiBuffer postUnlearn;
+            postUnlearn.addEvent(juce::MidiMessage::controllerEvent(1, 0, 127), 0);
+            pLearn.processBlock(buf, postUnlearn);
+            EXPECT_TRUE(ccMap.assignment("flt1_cutoff") == -1
+                        && std::abs(pLearn.currentPatchSnapshot().filters[0].cutoff - beforeCut) < 0.01f,
+                        "Unlearn removes CC 0 binding and restores host cutoff");
+        }
     }
 }
 

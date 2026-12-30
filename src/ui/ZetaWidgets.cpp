@@ -56,8 +56,12 @@ void ZetaActionButton::setHasLedDot(bool hasDot, bool ledLit) {
 
 void ZetaActionButton::mouseDown(const juce::MouseEvent& e) {
     ignoreGesture_ = e.mods.isPopupMenu() || e.mods.isAltDown();
-    if (!ignoreGesture_)
-        juce::TextButton::mouseDown(e);
+    if (ignoreGesture_) {
+        if (onContextMenu)
+            onContextMenu(*this);
+        return;
+    }
+    juce::TextButton::mouseDown(e);
 }
 
 void ZetaActionButton::mouseDrag(const juce::MouseEvent& e) {
@@ -412,6 +416,11 @@ void ZetaVerticalFader::InnerSlider::mouseUp(const juce::MouseEvent& e) {
 
 void ZetaVerticalFader::resized() {
     slider_.setBounds(getLocalBounds().withTrimmedTop(14).withTrimmedBottom(14));
+}
+
+void ZetaVerticalFader::mouseDown(const juce::MouseEvent& e) {
+    if ((e.mods.isPopupMenu() || e.mods.isAltDown()) && onMenu_)
+        onMenu_(paramId_, *this);
 }
 
 void ZetaVerticalFader::paint(juce::Graphics& g) {
@@ -1103,8 +1112,17 @@ juce::Rectangle<float> ZetaXyMorphPad::padArea() const noexcept {
 void ZetaXyMorphPad::syncFromApvts() {
     float nx = xVal_;
     float ny = yVal_;
-    if (auto* px = apvts_.getParameter("xy_x")) nx = px->getValue();
-    if (auto* py = apvts_.getParameter("xy_y")) ny = py->getValue();
+    const auto* cc = processorMidiCc(apvts_);
+    if (auto* px = apvts_.getParameter("xy_x")) {
+        nx = px->getValue();
+        if (cc != nullptr)
+            nx = std::clamp(px->convertTo0to1(cc->valueFor("xy_x")), 0.0f, 1.0f);
+    }
+    if (auto* py = apvts_.getParameter("xy_y")) {
+        ny = py->getValue();
+        if (cc != nullptr)
+            ny = std::clamp(py->convertTo0to1(cc->valueFor("xy_y")), 0.0f, 1.0f);
+    }
     if (std::abs(nx - xVal_) > 0.002f || std::abs(ny - yVal_) > 0.002f) {
         xVal_ = nx;
         yVal_ = ny;
@@ -1127,6 +1145,10 @@ void ZetaXyMorphPad::setXYFromPosition(juce::Point<float> pos) {
 
 void ZetaXyMorphPad::mouseDown(const juce::MouseEvent& e) {
     if (e.mods.isPopupMenu() || e.mods.isAltDown()) {
+        if (auto* cc = processorMidiCc(apvts_)) {
+            cc->showMenu({"xy_x", "xy_y"}, *this);
+            return;
+        }
         if (onMenu_)
             onMenu_("xy_x", *this);
         return;

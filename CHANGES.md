@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.3 (2026-12-30)
+
+- Fixed all 6 FX Stage status LEDs on the Matrix & FX tab failing to repaint when FX modes, mixes, presets, or undo/redo states changed.
+- Added interactive MIDI Learn and MIDI Unlearn across all single- and multi-parameter context menus with an editor-anchored status banner, Escape/click cancel, learned confirmation readout, and live hover-bar status.
+- Wired `ARP ENABLE`, full `X-Y Morph Pad` (`xy_x` / `xy_y`), and vertical fader label areas to the parameter context menu; routed CC 0-119 through MIDI Learn and CC mappings before built-in handlers with immediate parameter sync; and guarded MIDI Learn against channel mode messages (CC 120/121/123).
+
 ## v1.0.2 (2026-12-27)
 
 - Added a clean bottom-right plugin version readout (`v1.0.2`) to the docked hover info bar, positioned clear of hover text and the bottom-right window resize grip.

@@ -23,6 +23,7 @@ public:
     void setActiveState(bool active, juce::String badgeText = {});
     void setAccentColour(juce::Colour c);
     void setHasLedDot(bool hasDot, bool ledLit = false);
+    std::function<void(juce::Component&)> onContextMenu;
 
     void paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override;
     void mouseDown(const juce::MouseEvent& e) override;
@@ -101,6 +102,7 @@ public:
 
     void paint(juce::Graphics& g) override;
     void resized() override;
+    void mouseDown(const juce::MouseEvent& e) override;
 
 private:
     class InnerSlider final : public juce::Slider {
